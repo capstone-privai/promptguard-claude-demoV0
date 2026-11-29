@@ -10,6 +10,7 @@ repository (ml_bench.corpus); only counts, scores' differences and timings are p
     python tests/performance/verifier_bench.py identity         # PyTorch and ONNX scores and decisions on those candidates
     python tests/performance/verifier_bench.py latency          # one verifier call, per backend, alone and next to the other detectors
     python tests/performance/verifier_bench.py paired           # the same calls on the three backends in turn, and the forward pass's share
+    python tests/performance/verifier_bench.py repeat           # PyTorch and ONNX with two threads, alone, twice each in turn
     python tests/performance/verifier_bench.py report           # the tables, as markdown
 
 Needs: PG_VERIFIER_BUNDLE (the verifier bundle folder), gitleaks on PATH, promptguard-model next to this repository
@@ -346,11 +347,11 @@ def percentiles(values: list[float]) -> dict[str, float]:
     return {"p50": round(rank(0.5), 1), "p90": round(rank(0.9), 1), "mean": round(sum(ordered) / len(ordered), 1), "max": round(ordered[-1], 1)}
 
 
-def run_calls(verifier: Any, calls: list[dict[str, Any]], busy: Any = None) -> list[float]:
-    """WARMUP calls, then CALLS timed ones, PAUSE seconds apart, cycling through the recorded calls in order. With
+def run_calls(verifier: Any, calls: list[dict[str, Any]], busy: Any = None, count: int = CALLS) -> list[float]:
+    """WARMUP calls, then ``count`` timed ones, PAUSE seconds apart, cycling through the recorded calls in order. With
     ``busy``, each timed call starts while the rule detectors scan a 20 KB tool output in another thread."""
     out = []
-    for index in range(WARMUP + CALLS):
+    for index in range(WARMUP + count):
         call = calls[index % len(calls)]
         background = threading.Thread(target=busy) if busy else None
         if background:
@@ -430,11 +431,14 @@ def paired(count: int = 60) -> None:
     names = list(BACKENDS)
     total: dict[str, list[float]] = {name: [] for name in names}
     forward: dict[str, list[float]] = {name: [] for name in names}
+    # Where in its round a backend ran (0 first): a backend's time may depend on which one ran just before it.
+    place: dict[str, list[int]] = {name: [] for name in names}
     before = power()
     for index in range(count):
         call = calls[index % len(calls)]
-        for name in names[index % 3:] + names[:index % 3]:
+        for position, name in enumerate(names[index % 3:] + names[:index % 3]):
             verifier = verifiers[name]
+            place[name].append(position)
             verifier.bundle.model.ms = 0.0
             started = time.perf_counter()
             verifier.score(call["text"], call["source"], call["candidates"])
@@ -445,11 +449,29 @@ def paired(count: int = 60) -> None:
     result = {"calls": count, "power_before": before, "power_after": power(),
               "rows": [{"backend": name, "total": percentiles(total[name]), "forward": percentiles(forward[name]),
                         "forward_share_of_total": round(sum(forward[name]) / sum(total[name]), 3),
-                        "median_ratio_to_pytorch": round(ratio(name), 2)} for name in names]}
+                        "median_ratio_to_pytorch": round(ratio(name), 2),
+                        "p50_by_place_in_round": [percentiles([ms for ms, at in zip(total[name], place[name]) if at == position])["p50"] for position in range(3)],
+                        "total_ms": [round(ms, 1) for ms in total[name]]} for name in names]}
     save("paired", result)
     for row in result["rows"]:
-        print(row, flush=True)
+        print({key: value for key, value in row.items() if key != "total_ms"}, flush=True)
     print(result["power_before"], result["power_after"], flush=True)
+
+
+def alone_one(name: str, count: str, label: str) -> None:
+    verifier = build(*BACKENDS[name])
+    row = {"backend": name, "power_before": power(), **percentiles(run_calls(verifier, load("calls"), count=int(count))), "power_after": power()}
+    save(f"repeat-{label}", row)
+    print(row, flush=True)
+
+
+def repeat(count: int = 60) -> None:
+    """A second check on `latency`: PyTorch and ONNX with two threads, each alone in its own process, twice, in turn
+    (A B A B), so that a drift over the half hour `latency` takes would show as the two runs of one backend differing."""
+    order = ("onnx-2", "pytorch", "onnx-2", "pytorch")
+    for index, name in enumerate(order):
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), "alone-one", name, str(count), str(index)], check=True)
+    save("repeat", {"calls": count, "warmup": WARMUP, "pause_s": PAUSE, "rows": [load(f"repeat-{index}") for index in range(len(order))]})
 
 
 # ---- report ----------------------------------------------------------------------------------------------------------
@@ -474,11 +496,13 @@ def report() -> None:
 
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else ""
-    steps = {"export": export, "candidates": candidates, "identity": identity, "latency": latency, "paired": paired, "report": report}
+    steps = {"export": export, "candidates": candidates, "identity": identity, "latency": latency, "paired": paired, "repeat": repeat, "report": report}
     if step == "model-src":
         copy_model_src(*sys.argv[2:3])
     elif step == "latency-one":
         latency_one(sys.argv[2])
+    elif step == "alone-one":
+        alone_one(*sys.argv[2:5])
     elif step in steps:
         steps[step]()
     else:
