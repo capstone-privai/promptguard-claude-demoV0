@@ -9,6 +9,7 @@ same cores (the performance cores), the same input tensors and, where it can be 
     python tests/performance/verifier_equal.py waiting   # CPU time each backend burns while idle, by waiting setting
     python tests/performance/verifier_equal.py main      # 2 backends x 1, 2, 4 threads x 2, in the order A B A B
     python tests/performance/verifier_equal.py aux       # no pause, sleeping waits, unbound, the product's setting, next to the detectors
+    python tests/performance/verifier_equal.py grid      # main's cells again with no pause between calls
     python tests/performance/verifier_equal.py report    # the tables, as markdown
 
 Needs what verifier_bench.py needs, after its `export` and `candidates` steps. Results stay in
@@ -410,14 +411,20 @@ def waiting() -> None:
 
 # ---- the cells -------------------------------------------------------------------------------------------------------
 
-def main() -> None:
+def main(name: str = "main", **changes: Any) -> None:
     keep_awake()
     rows = []
     for threads in THREADS:
         for run in (1, 2):
             for backend in BACKENDS:
-                rows.append(launch(f"main-{backend}-{threads}-{run}", cell_spec(backend, threads)))
-    save("main", {"machine": vb.machine(), "performance_cores": performance_cores(), "rows": rows})
+                rows.append(launch(f"{name}-{backend}-{threads}-{run}", cell_spec(backend, threads, **changes)))
+    save(name, {"machine": vb.machine(), "performance_cores": performance_cores(), "rows": rows})
+
+
+def grid() -> None:
+    """`aux` runs each backend on its own fastest thread count, which need not be the same number. This is `main`
+    with no pause, so that the two backends are also compared on equal threads when calls come one after another."""
+    main("grid", pause=0.0)
 
 
 def fastest() -> dict[str, int]:
@@ -477,10 +484,7 @@ def cells(row: dict[str, Any]) -> str:
             f"{' / '.join(str(count) for count in same['different_decisions'].values())} | {same['max_abs_difference']:.1e}")
 
 
-def report() -> None:
-    measured = load("main")
-    rows = measured["rows"]
-    head = "forward p50 | forward p90 | 전체 p50 | 전체 p90 | 시작 전 CPU | 판정이 다른 후보 | 점수 차이 최댓값"
+def by_threads(rows: list[dict[str, Any]], head: str) -> None:
     print(f"| 스레드 | 순서 | 백엔드 | 시작 | {head} |\n|---|---|---|---|---|---|---|---|---|---|---|")
     for row in rows:
         print(f"| {row['spec']['threads']} | {row['label'].rsplit('-', 1)[1]}번 | {BACKENDS[row['spec']['backend']]} | {row['started']} | {cells(row)} |")
@@ -492,6 +496,15 @@ def report() -> None:
                 noise, gaps, word = verdict(pick("pt"), pick("onnx"))
                 print(f"| {threads} | {label} {point} | {' · '.join(map(str, pick('pt')))} | {' · '.join(map(str, pick('onnx')))} | {noise:.1f} | "
                       f"{gaps[0]:+.1f}, {gaps[1]:+.1f} | {word} |")
+
+
+def report() -> None:
+    measured = load("main")
+    head = "forward p50 | forward p90 | 전체 p50 | 전체 p90 | 시작 전 CPU | 판정이 다른 후보 | 점수 차이 최댓값"
+    by_threads(measured["rows"], head)
+    if (OUT / "grid.json").is_file():
+        print("\n쉬는 시간 없이, 같은 스레드 수:\n")
+        by_threads(load("grid")["rows"], head)
     if (OUT / "aux.json").is_file():
         extra = load("aux")
         print(f"\n가장 빨랐던 스레드 수: {extra['fastest']}\n")
@@ -509,7 +522,7 @@ def report() -> None:
 
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else ""
-    steps = {"stage0": stage0, "tensors": tensors, "waiting": waiting, "main": main, "aux": aux, "smoke": smoke, "report": report}
+    steps = {"stage0": stage0, "tensors": tensors, "waiting": waiting, "main": main, "aux": aux, "grid": grid, "smoke": smoke, "report": report}
     if step == "cell":
         run_cell(sys.argv[2])
     elif step == "waiting-one":
