@@ -52,6 +52,16 @@ class DetectorAdapter(ABC):
         """Scan a batch. Override when the backing tool has a cheaper batch path."""
         return [self.scan(text) for text in texts]
 
+    def scan_started(self) -> None:
+        """The ensemble is starting one scan, every stage of it, that uses this adapter (Detector.scan_many).
+
+        Always followed by scan_finished, also when the scan raises. An adapter used without the ensemble never
+        gets either call.
+        """
+
+    def scan_finished(self) -> None:
+        """The scan announced by scan_started is over: every stage has run, or it raised."""
+
     def declined(self) -> list[Mapping[str, int]] | None:
         """For the last scan_many in this thread: per text, how many values the adapter itself declined, by reason.
 

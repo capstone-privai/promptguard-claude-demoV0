@@ -23,6 +23,9 @@ DEFAULTS = {
     # the environment and this.
     "PG_ML_SHORT_VALUES": "strong",
     "PG_GITLEAKS_PRESPAWN": "on",
+    # When the next waiting gitleaks process is started: call (right after the gitleaks call) or scan (after the whole
+    # scan, the verifier's verdict included). Only with PG_GITLEAKS_PRESPAWN on.
+    "PG_GITLEAKS_REFILL": "call",
 }
 
 
