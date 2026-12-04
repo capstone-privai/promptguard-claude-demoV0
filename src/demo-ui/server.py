@@ -79,7 +79,16 @@ def explain_load_failure(home: Path, exc: Exception) -> None:
                 print(f'  curl -L --fail -o "{model_repo / bundle / name}" {MODEL_REPO_URL}/{bundle}/{name}', file=sys.stderr)
         print("", file=sys.stderr)
     if "dependencies" in str(exc) or "torch" in str(exc):
-        print(f"ML 패키지를 설치해 주세요:\n  {home / '.venv/bin/pip'} install torch \"transformers>=4.51,<5\" numpy\n", file=sys.stderr)
+        # 진짜 원인(빠진 모듈 이름)은 예외 체인 안에 있어요. 예: Verifier가 쓰는 scikit-learn.
+        cause, missing_mod = exc, None
+        while cause is not None:
+            if isinstance(cause, ImportError) and getattr(cause, "name", None):
+                missing_mod = cause.name
+            cause = cause.__cause__ or cause.__context__
+        if missing_mod:
+            print(f"빠진 파이썬 모듈: {missing_mod}", file=sys.stderr)
+        pip = home / ".venv/bin/pip"
+        print(f"ML·Verifier 패키지를 설치해 주세요:\n  {pip} install torch \"transformers>=4.51,<5\" numpy scikit-learn pyyaml psutil\n", file=sys.stderr)
     print("모델 없이 규칙 모듈만으로 먼저 보려면:  ./start-demo-ui.sh --rules-only", file=sys.stderr)
 
 

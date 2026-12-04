@@ -20,7 +20,7 @@
    done
    ```
 
-3. ML 패키지를 설치해요: `.venv/bin/pip install torch "transformers>=4.51,<5" numpy`
+3. ML·Verifier 패키지를 설치해요: `.venv/bin/pip install torch "transformers>=4.51,<5" numpy scikit-learn pyyaml psutil` (Verifier는 scikit-learn도 필요해요)
 4. 저장소 루트에서 실행해요.
 
    ```bash
