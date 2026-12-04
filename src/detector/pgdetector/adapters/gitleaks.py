@@ -20,6 +20,17 @@ than wait. The timeout counts from the write. The waiting process is killed when
 the adapter is closed or collected and at interpreter exit; if the detector
 process is killed outright, its end of the stdin pipe closes and gitleaks exits
 on the empty input.
+
+PG_GITLEAKS_REFILL says when that next process is started. Starting it costs about 0.3 s of CPU, and right after the
+gitleaks call that falls on whatever the scan does next: the model adapters still running, then the verifier.
+- call (default): right after the gitleaks call, as above.
+- scan: after the whole scan. The ensemble marks a scan's start and end (scan_started, scan_finished); a gitleaks call
+  made between the two leaves the start owed, and the scan's end pays it, also when the scan raised. A call made
+  outside a scan (the adapter used without the ensemble, or Detector.collect alone) starts it right away, so a
+  process always ends up waiting. With scans overlapping, each scan's end pays what is owed then, rather than
+  waiting for all of them to end: under constant overlap that moment might never come.
+Everything else is the same in both modes: which process a call takes, the dead one replaced on the spot, the
+clean-up, and the findings.
 """
 
 from __future__ import annotations
@@ -44,6 +55,8 @@ from ..core import assigned_variable, pem_body_lines, type_for
 NEWLINE = re.compile(r"\n")
 # Prefix-anchored rules; everything else (generic-api-key, ...) is entropy-based.
 STRONG_RULES = re.compile(r"private-key|github|jwt|aws|slack|stripe|gitlab|npm|openai|anthropic")
+
+REFILL_MODES = ("call", "scan")
 
 # Adapters holding a waiting process; closed at interpreter exit (a normal exit or an uncaught exception).
 _OPEN: "weakref.WeakSet[GitleaksAdapter]" = weakref.WeakSet()
@@ -104,10 +117,15 @@ class GitleaksAdapter(DetectorAdapter):
             raise AdapterUnavailable(f"gitleaks {binary!r} is not runnable") from exc
         self.version = completed.stdout.strip() or "unknown"
         self.prespawn = settings.enabled("PG_GITLEAKS_PRESPAWN")
+        self.refill = settings.value("PG_GITLEAKS_REFILL")
+        if self.refill not in REFILL_MODES:
+            raise ValueError("PG_GITLEAKS_REFILL must be 'call' or 'scan'")
         self._lock = threading.Lock()
         self._idle: subprocess.Popen | None = None
         self._refilling = False
         self._closed = False
+        self._scans = 0  # scans under way that will start the next process at their end (refill "scan")
+        self._owed = False  # a call inside such a scan used or missed the waiting process
         if self.prespawn:
             _OPEN.add(self)
             self._refill()
@@ -128,6 +146,20 @@ class GitleaksAdapter(DetectorAdapter):
             self.close()
         except Exception:
             pass
+
+    def scan_started(self) -> None:
+        if self.prespawn and self.refill == "scan":
+            with self._lock:
+                self._scans += 1
+
+    def scan_finished(self) -> None:
+        if not (self.prespawn and self.refill == "scan"):
+            return
+        with self._lock:
+            self._scans = max(0, self._scans - 1)
+            owed, self._owed = self._owed, False
+        if owed:
+            self._refill_soon()
 
     def scan(self, text: str) -> list[RawFinding]:
         return self.scan_many([text])[0]
@@ -178,7 +210,15 @@ class GitleaksAdapter(DetectorAdapter):
                     pass  # start one now and try once more, as without a waiting process
             return self._finish(self._spawn(), data)
         finally:
-            threading.Thread(target=self._refill, name="gitleaks-prespawn", daemon=True).start()
+            with self._lock:
+                later = self.refill == "scan" and self._scans > 0
+                if later:
+                    self._owed = True
+            if not later:
+                self._refill_soon()
+
+    def _refill_soon(self) -> None:
+        threading.Thread(target=self._refill, name="gitleaks-prespawn", daemon=True).start()
 
     def _spawn(self) -> subprocess.Popen:
         return subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

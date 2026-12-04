@@ -116,6 +116,8 @@ class Detector:
                 "PG_VERIFIER_BUNDLE": self.verifier.bundle_digest if self.verifier is not None else None,
                 "PG_DETECTOR_CANDIDATE_POLICY": self.candidate_policy,
                 "PG_ML_SHORT_VALUES": _short_values(self.adapters),
+                # When gitleaks starts its next waiting process (call or scan); None without a gitleaks adapter.
+                "PG_GITLEAKS_REFILL": next((adapter.refill for adapter in self.adapters if hasattr(adapter, "refill")), None),
             },
             # Device, timeout and bundle name each model adapter and the verifier actually run with (no path).
             "runtime_settings": {
@@ -214,6 +216,19 @@ class Detector:
         return candidates, errors
 
     def scan_many(self, items: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
+        # Adapters hear where one scan starts and ends, every stage included (gitleaks: PG_GITLEAKS_REFILL=scan).
+        for adapter in self.adapters:
+            adapter.scan_started()
+        try:
+            return self._scan_many(items)
+        finally:
+            for adapter in self.adapters:
+                try:
+                    adapter.scan_finished()
+                except Exception as exc:
+                    print(f"PromptGuard detector: adapter {adapter.name!r} failed after the scan ({type(exc).__name__})", file=sys.stderr, flush=True)
+
+    def _scan_many(self, items: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
         started = time.perf_counter()
         mode = os.environ.get("PG_DETECTOR_MODE", "normal")
         if mode == "crash":

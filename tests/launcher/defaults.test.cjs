@@ -19,6 +19,7 @@ const DETECTOR = {
   PG_PLACEHOLDER_PUBLIC_PREFIX: 'off',
   PG_ML_SHORT_VALUES: 'strong',
   PG_GITLEAKS_PRESPAWN: 'on',
+  PG_GITLEAKS_REFILL: 'call',
 }
 const MOD = {
   PG_REMASK: 'on',

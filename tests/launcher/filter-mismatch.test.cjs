@@ -105,6 +105,31 @@ test('the supervisor names the short-value setting for the Final Guard', () => {
   assert.match(logs.map(([, message]) => message).join(' '), /PG_ML_SHORT_VALUES/)
 })
 
+// ---- PG_GITLEAKS_REFILL: when gitleaks starts its next waiting process (call or scan). It changes no finding; the
+// two workers are still expected to run the same value, and a worker that does not report it runs "call".
+const refill = mode => ({ model_settings: { PG_ML_CHECKPOINT: null, PG_VERIFIER_BUNDLE: null, PG_DETECTOR_CANDIDATE_POLICY: 'union', PG_ML_SHORT_VALUES: null, PG_GITLEAKS_REFILL: mode } })
+
+test('model settings: when gitleaks starts its next process is compared', () => {
+  for (const mode of ['call', 'scan']) assert.deepEqual(modelSettingsMismatch(refill(mode), refill(mode)), [])
+  assert.deepEqual(modelSettingsMismatch(refill('call'), refill('scan')), ['PG_GITLEAKS_REFILL'])
+  assert.deepEqual(modelSettingsMismatch(refill('scan'), { model_settings: { PG_DETECTOR_CANDIDATE_POLICY: 'union' } }), ['PG_GITLEAKS_REFILL'], 'a worker that does not report it')
+  assert.deepEqual(modelSettingsMismatch(refill('call'), {}), [], 'not reported counts as call')
+})
+
+test('the supervisor names the gitleaks refill setting for the Final Guard', () => {
+  const { RuntimeSupervisor } = require('../../src/supervisor/runtime.cjs')
+  const services = new Map([
+    ['transformDetector', { readyValue: { ...on, ...refill('call') } }],
+    ['verificationDetector', { readyValue: { ...on, ...refill('scan') } }],
+    ['finalGuard', { env: {} }],
+  ])
+  const logs = []
+  const fake = { service: name => services.get(name), log: (level, message) => logs.push([level, message]) }
+  RuntimeSupervisor.prototype.checkFilterSettings.call(fake)
+  assert.equal(services.get('finalGuard').env.PG_DETECTOR_FILTER_MISMATCH, 'PG_GITLEAKS_REFILL')
+  assert.match(logs.map(([, message]) => message).join(' '), /PG_GITLEAKS_REFILL/)
+})
+
 test('the Final Guard knows every model setting the supervisor can name', () => {
   const { MODEL_SETTINGS } = require('../../src/supervisor/filter-settings.cjs')
   const { loadConfig } = require('../../src/guard/lib.cjs')
