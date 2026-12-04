@@ -1,7 +1,7 @@
 /* PromptGuard 데모 화면.
  * server.py가 떠 있으면 실제 pgdetector 결과(/api/explain)로, 아니면 core.js의 시뮬레이션으로 같은 순서도를 그려요.
  */
-var state = { text: SAMPLES[0].text, sel: null, sample: 0, mlTh: 0.72, vTh: 0.5, live: null, model: null, seq: 0 };
+var state = { text: SAMPLES[0].text, sel: null, play: null, sample: 0, mlTh: 0.72, vTh: 0.5, live: null, model: null, seq: 0 };
 
 function esc(v) {
   return String(v).replace(/[&<>"']/g, function (c) {
@@ -150,14 +150,16 @@ function nodeHTML(x, y, w, h, title, s, opt) {
   var badge = '<span style="font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;white-space:nowrap;background:' + b[0] + ';color:' + b[1] + '">' + esc(s.badge) + '</span>';
   var head = opt.compact ? '<div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><b style="font-size:' + (title.length > 14 ? 11.5 : 13) + 'px;white-space:nowrap">' + esc(title) + '</b>' + badge + '</div>'
     : '<b style="font-size:13px;line-height:1.3">' + esc(title) + '</b><span>' + badge + '</span>';
-  return '<div style="position:absolute;left:' + x + 'px;top:' + (y - h / 2) + 'px;width:' + w + 'px;height:' + h + 'px;box-sizing:border-box;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;overflow:hidden;background:' + k[0] + ';border:1.5px ' + k[3] + ' ' + k[1] + ';color:' + k[2] + '">' +
+  return '<div class="fs node" data-step="' + (opt.step == null ? 99 : opt.step) + '" style="position:absolute;left:' + x + 'px;top:' + (y - h / 2) + 'px;width:' + w + 'px;height:' + h + 'px;box-sizing:border-box;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;overflow:hidden;background:' + k[0] + ';border:1.5px ' + k[3] + ' ' + k[1] + ';color:' + k[2] + '">' +
     head + '<span style="font-size:12px;line-height:1.3;' + (opt.mono ? "font-family:'JetBrains Mono',monospace;" : '') + 'word-break:break-all">' + esc(s.sub) + '</span></div>';
 }
-function edge(x1, y1, x2, y2, on, red) {
+function edge(x1, y1, x2, y2, on, red, step) {
   var mx = (x1 + x2) / 2, col = on ? (red ? '#B91C1C' : '#15171A') : '#C7CBD1';
-  return '<path d="M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + (x2 - 2) + ' ' + y2 + '" fill="none" stroke-width="2" stroke="' + col + '"' + (on ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#' + (on ? (red ? 'pgArrDrop' : 'pgArrOn') : 'pgArrOff') + ')"></path>';
+  return '<path class="fs" data-step="' + (step == null ? 99 : step) + '" d="M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + (x2 - 2) + ' ' + y2 + '" fill="none" stroke-width="2" stroke="' + col + '"' + (on ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#' + (on ? (red ? 'pgArrDrop' : 'pgArrOn') : 'pgArrOff') + ')"></path>';
 }
 
+/* 순서도 HTML과 단계별 설명. 이 값이 지나간 칸과 선에는 0부터 차례로 단계 번호(data-step)를 붙이고,
+   지나가지 않은 칸과 선은 99를 붙여 재생이 끝난 뒤에 한꺼번에 보여줘요. */
 function flowHTML(M, it) {
   // 순서도: 원래 내용 → 탐지 모듈 → 후보 거르기 → (강한 후보 → 가림) / (애매한 후보 → Verifier) → 내보낼 내용 → Final Guard → 모델 서버
   var W = { orig: 90, mod: 200, filt: 124, cand: 118, ver: 170, res: 116, fg: 96, model: 90 }, G = 24;
@@ -168,41 +170,95 @@ function flowHTML(M, it) {
   var STEP = 70, BOX = 60, LAB = 26;
   var rTop = 0, rH = LAB + rules.length * STEP + 6, mTop = rH + 14, mH = LAB + Math.max(1, mls.length) * STEP + 6, H = Math.max(mTop + mH, 340);
   var mid = H / 2, ay = H * 0.26, sy = H * 0.74;
-  var h = '', p = '';
+  var verify = it.route === 'verify', direct = it.route === 'direct', drop = it.route === 'drop';
+  var OFF = 99, cap = [], h = '', p = '';
+
+  // 0. 원래 내용
+  cap.push('원래 내용이 탐지기로 들어가요');
+  h += nodeHTML(X.orig, mid, W.orig, 96, '원래 내용', S('pass', '입력', '후보 ' + M.items.length + '개 중 이 값'), { step: 0 });
+
+  // 1. 탐지 모듈, 2. 걸린 모듈 → 후보 거르기
   [[rTop, rH, '규칙 기반 detector', '전체를 받음'], [mTop, mH, 'ML 기반 detector', '단서 구간']].forEach(function (g) {
-    h += '<div style="position:absolute;left:' + (X.mod - 6) + 'px;top:' + g[0] + 'px;width:' + (W.mod + 12) + 'px;height:' + g[1] + 'px;border:1.5px solid #D5D8DE;background:#F7F8FA;border-radius:12px"></div>';
-    h += '<div style="position:absolute;left:' + (X.mod + 4) + 'px;top:' + (g[0] + 5) + 'px;width:' + (W.mod - 8) + 'px;display:flex;justify-content:space-between;font-size:12px"><b>' + g[2] + '</b><span style="color:#5B6270">' + g[3] + '</span></div>';
+    h += '<div class="fs" data-step="1" style="position:absolute;left:' + (X.mod - 6) + 'px;top:' + g[0] + 'px;width:' + (W.mod + 12) + 'px;height:' + g[1] + 'px;border:1.5px solid #D5D8DE;background:#F7F8FA;border-radius:12px"></div>';
+    h += '<div class="fs" data-step="1" style="position:absolute;left:' + (X.mod + 4) + 'px;top:' + (g[0] + 5) + 'px;width:' + (W.mod - 8) + 'px;display:flex;justify-content:space-between;font-size:12px"><b>' + g[2] + '</b><span style="color:#5B6270">' + g[3] + '</span></div>';
   });
-  h += nodeHTML(X.orig, mid, W.orig, 96, '원래 내용', S('pass', '입력', '후보 ' + M.items.length + '개 중 이 값'));
+  var hits = [], misses = [];
   [[rules, rTop], [mls, mTop]].forEach(function (g) {
     g[0].forEach(function (m, i) {
-      var y = g[1] + LAB + i * STEP + STEP / 2, s = it.mods[m.key];
-      h += nodeHTML(X.mod, y, W.mod, BOX, m.label, s, { compact: true });
-      p += edge(X.orig + W.orig, mid, X.mod, y, s.kind !== 'off');
-      p += edge(X.mod + W.mod, y, X.filt, mid, s.kind === 'hit');
+      var y = g[1] + LAB + i * STEP + STEP / 2, s = it.mods[m.key], ran = s.kind !== 'off';
+      if (s.kind === 'hit') hits.push(m.label); else if (ran) misses.push(m.label);
+      h += nodeHTML(X.mod, y, W.mod, BOX, m.label, s, { compact: true, step: ran ? 1 : OFF });
+      p += edge(X.orig + W.orig, mid, X.mod, y, ran, false, ran ? 1 : OFF);
+      p += edge(X.mod + W.mod, y, X.filt, mid, s.kind === 'hit', false, s.kind === 'hit' ? 2 : OFF);
     });
   });
-  var verify = it.route === 'verify', direct = it.route === 'direct', drop = it.route === 'drop';
-  h += nodeHTML(X.filt, mid, W.filt, 96, '후보 거르기', it.filter);
-  h += nodeHTML(X.cand, ay, W.cand, 96, '애매한 후보', it.amb);
-  h += nodeHTML(X.cand, sy, W.cand, 96, '강한 후보', it.direct);
-  h += nodeHTML(X.ver, ay, W.ver, 96, 'Verifier (mmbert-small)', it.ver);
-  h += '<div style="position:absolute;left:' + (X.cand + (X.res - X.cand) / 2) + 'px;top:' + (mid - 11) + 'px;transform:translateX(-50%);font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;white-space:nowrap;' +
+  cap.push('탐지 모듈이 검사해요 · ' + (hits.length ? hits.join(', ') + ' 걸림' : '걸린 모듈 없음') + (misses.length ? ' · ' + misses.join(', ') + ' 안 걸림' : ''));
+  cap.push('후보 거르기 · ' + it.filter.badge + ' · ' + it.filter.sub);
+  h += nodeHTML(X.filt, mid, W.filt, 96, '후보 거르기', it.filter, { step: 2 });
+
+  // 3. 강한 후보 / 애매한 후보 / 제외, 4. Verifier(애매한 후보일 때만)
+  var k = 3;
+  h += nodeHTML(X.cand, ay, W.cand, 96, '애매한 후보', it.amb, { step: verify ? k : OFF });
+  h += nodeHTML(X.cand, sy, W.cand, 96, '강한 후보', it.direct, { step: direct ? k : OFF });
+  h += '<div class="fs" data-step="' + (drop ? k : OFF) + '" style="position:absolute;left:' + (X.cand + (X.res - X.cand) / 2) + 'px;top:' + (mid - 11) + 'px;transform:translateX(-50%);font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;white-space:nowrap;' +
     (drop ? 'background:#FDE2E2;color:#7F1D1D;border:1px solid #B91C1C' : 'background:#FFFFFF;color:#6B7280;border:1px dashed #C7CBD1') + '">' + esc(it.dropLabel || '제외 → 원문 유지') + '</div>';
-  p += edge(X.filt + W.filt, mid, X.cand, ay, verify);
-  p += edge(X.filt + W.filt, mid, X.cand, sy, direct);
-  p += '<path d="M' + (X.filt + W.filt) + ' ' + mid + ' L' + (X.res - 2) + ' ' + mid + '" fill="none" stroke-width="2" stroke="' + (drop ? '#B91C1C' : '#C7CBD1') + '"' + (drop ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#' + (drop ? 'pgArrDrop' : 'pgArrOff') + ')"></path>';
-  p += edge(X.cand + W.cand, ay, X.ver, ay, verify);
-  p += edge(X.ver + W.ver, ay, X.res, mid, verify);
-  p += edge(X.cand + W.cand, sy, X.res, mid, direct);
+  p += edge(X.filt + W.filt, mid, X.cand, ay, verify, false, verify ? k : OFF);
+  p += edge(X.filt + W.filt, mid, X.cand, sy, direct, false, direct ? k : OFF);
+  p += '<path class="fs" data-step="' + (drop ? k : OFF) + '" d="M' + (X.filt + W.filt) + ' ' + mid + ' L' + (X.res - 2) + ' ' + mid + '" fill="none" stroke-width="2" stroke="' + (drop ? '#B91C1C' : '#C7CBD1') + '"' + (drop ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#' + (drop ? 'pgArrDrop' : 'pgArrOff') + ')"></path>';
+  cap.push(verify ? '애매한 후보예요 · ' + it.amb.sub + ' → Verifier로' : direct ? '강한 후보예요 · ' + it.direct.sub : (it.dropLabel || '제외 → 원문 유지'));
+  if (verify) {
+    k = 4;
+    cap.push('Verifier (mmbert-small) 판정 · ' + it.ver.badge + ' · ' + it.ver.sub);
+  }
+  h += nodeHTML(X.ver, ay, W.ver, 96, 'Verifier (mmbert-small)', it.ver, { step: verify ? 4 : OFF });
+  p += edge(X.cand + W.cand, ay, X.ver, ay, verify, false, verify ? 4 : OFF);
+
+  // 내보낼 내용 → Final Guard → 모델 서버
+  var kr = k + 1, kf = k + 2, km = k + 3;
+  p += edge(X.ver + W.ver, ay, X.res, mid, verify, false, verify ? kr : OFF);
+  p += edge(X.cand + W.cand, sy, X.res, mid, direct, false, direct ? kr : OFF);
   var m = META[it.type] || { bg: '#EEF0F3', fg: '#3F4652' };
-  h += it.ph ? nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('pass', '가림', it.ph), { colors: [m.bg, m.fg, m.fg, 'solid'], mono: true })
-    : nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('keep', '원문 유지', preview(it.value)), { mono: true });
-  h += nodeHTML(X.fg, mid, W.fg, 96, 'Final Guard', M.fg);
-  h += nodeHTML(X.model, mid, W.model, 96, '모델 서버', M.blocked ? S('off', '안 보냄', '요청이 막혔어요') : S('pass', '도착', it.ph ? it.ph + '만 봄' : '원문 그대로'));
-  p += edge(X.res + W.res, mid, X.fg, mid, true);
-  p += edge(X.fg + W.fg, mid, X.model, mid, !M.blocked);
-  return '<div class="flow" style="position:relative;width:' + WIDTH + 'px;height:' + H + 'px"><svg width="' + WIDTH + '" height="' + H + '" style="position:absolute;inset:0" aria-hidden="true">' + p + '</svg>' + h + '</div>';
+  h += it.ph ? nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('pass', '가림', it.ph), { colors: [m.bg, m.fg, m.fg, 'solid'], mono: true, step: kr })
+    : nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('keep', '원문 유지', preview(it.value)), { mono: true, step: kr });
+  cap.push(it.ph ? '내보낼 내용 · 값 자리를 ' + it.ph + ' 로 바꿔요' : '내보낼 내용 · 원문 그대로 둬요');
+  h += nodeHTML(X.fg, mid, W.fg, 96, 'Final Guard', M.fg, { step: kf });
+  p += edge(X.res + W.res, mid, X.fg, mid, true, false, kf);
+  cap.push('Final Guard · ' + M.fg.badge + ' · ' + M.fg.sub);
+  h += nodeHTML(X.model, mid, W.model, 96, '모델 서버', M.blocked ? S('off', '안 보냄', '요청이 막혔어요') : S('pass', '도착', it.ph ? it.ph + '만 봄' : '원문 그대로'), { step: km });
+  p += edge(X.fg + W.fg, mid, X.model, mid, !M.blocked, false, km);
+  cap.push(M.blocked ? '모델 서버 · 요청이 막혀서 보내지 않아요' : '모델 서버 · ' + (it.ph ? it.ph + '만 받아요' : '원문 그대로 받아요'));
+
+  return { last: km, captions: cap,
+    html: '<div class="flow" style="position:relative;width:' + WIDTH + 'px;height:' + H + 'px"><svg width="' + WIDTH + '" height="' + H + '" style="position:absolute;inset:0" aria-hidden="true">' + p + '</svg>' + h + '</div>' };
+}
+
+/* 순서도를 한 단계씩 보여줘요. 끝나면 지나가지 않은 길과 요약, 돌아올 때, 바뀐 줄까지 전부 보여줘요. */
+var anim = null;
+function stopAnim() { if (anim) { clearTimeout(anim); anim = null; } }
+function showUpTo(P, k, current) {
+  Array.prototype.forEach.call(P.querySelectorAll('.fs'), function (el) {
+    var st = +el.getAttribute('data-step');
+    el.classList.toggle('show', st <= k);
+    el.classList.toggle('cur', st === current);
+  });
+}
+function playFlow(P, F) {
+  stopAnim();
+  var cap = $('stepCap'), k = 0;
+  function tick() {
+    if (k <= F.last) {
+      showUpTo(P, k, k);
+      cap.textContent = (k + 1) + '/' + (F.last + 1) + ' · ' + F.captions[k];
+      cap.className = 'stepcap playing';
+      k++; anim = setTimeout(tick, 900);
+    } else {
+      showUpTo(P, 99, -1);
+      cap.textContent = '전체 과정 · 진한 선이 이 값이 지나간 길이고, 점선은 지나가지 않은 길이에요';
+      cap.className = 'stepcap';
+      anim = null;
+    }
+  }
+  tick();
 }
 
 function summaryOf(M, it) {
@@ -254,10 +310,12 @@ function render() {
   }).join('') + (nK ? '<span class="pill" style="background:#EEF0F3;color:#3F4652">원문 유지 ' + nK + '</span>' : '');
 
   var P = $('process');
-  if (!sel) { P.innerHTML = '<p class="empty">' + (t ? '탐지된 후보가 없어요. 비밀번호, API 키, 접속 URL 같은 값을 넣어보세요.' : '원문을 입력하면 가려진 값마다 처리 과정을 여기에서 볼 수 있어요.') + '</p>'; $('selHead').innerHTML = ''; return; }
+  if (!sel) { stopAnim(); P.innerHTML = '<p class="empty">' + (t ? '탐지된 후보가 없어요. 비밀번호, API 키, 접속 URL 같은 값을 넣어보세요.' : '원문을 입력하면 가려진 값마다 처리 과정을 여기에서 볼 수 있어요.') + '</p>'; $('selHead').innerHTML = ''; return; }
   var sm = sel.ph ? (META[sel.type] || { bg: '#EEF0F3', fg: '#3F4652' }) : { bg: '#EEF0F3', fg: '#3F4652' };
   $('selHead').innerHTML = '<span class="mono" style="font-size:12px;font-weight:500;padding:3px 8px;border-radius:6px;background:' + sm.bg + ';color:' + sm.fg + '">' + esc(sel.ph || '원문 유지') + '</span><span>←</span><span class="mono" style="color:#15171A">' + esc(preview(sel.value)) + '</span>';
-  var h = '<p class="sumtext">' + esc(summaryOf(M, sel)) + '</p><div class="scroll">' + flowHTML(M, sel) + '</div>';
+  var F = flowHTML(M, sel);
+  var h = '<div class="playbar"><span id="stepCap" class="stepcap"></span><button type="button" id="replay" class="chip">▶ 과정 다시 보기</button></div>' +
+    '<div class="scroll">' + F.html + '</div><div class="fs after" data-step="99"><p class="sumtext">' + esc(summaryOf(M, sel)) + '</p>';
   if (sel.ph && !M.blocked) {
     var cmd = sel.type === 'PASSWORD' ? 'mysql -u app -p' + sel.ph : 'curl -H "Authorization: Bearer ' + sel.ph + '" …';
     h += '<div class="back"><span class="backlabel">돌아올 때</span><span class="bnode mono">tool_input · ' + esc(cmd) + '</span><span class="barr">→</span>' +
@@ -269,8 +327,16 @@ function render() {
     h += '<div class="diff mono"><span class="minus">- ' + esc(pre + sel.value + post) + '</span><span class="plus">+ ' + esc(pre + sel.ph + post) + '</span></div>';
   }
   if (M.declined && M.declined.length) h += '<p class="muted" style="margin:0">이번 입력에서 어댑터·필터가 후보로 올리기 전에 거른 값: ' + esc(M.declined.join(', ')) + ' (값은 기록하지 않고 개수만 받아요)</p>';
-  h += '<div class="legend2"><span><i class="ln"></i>이 값이 지나간 길</span><span><i class="ln dash"></i>안 지나간 길</span><span><i class="sq hit"></i>걸림 · 결정한 단계</span><span><i class="sq filt"></i>찾았지만 필터가 지움</span><span><i class="sq off"></i>꺼짐 · 거치지 않음</span></div>';
+  h += '<div class="legend2"><span><i class="ln"></i>이 값이 지나간 길</span><span><i class="ln dash"></i>안 지나간 길</span><span><i class="sq hit"></i>걸림 · 결정한 단계</span><span><i class="sq filt"></i>찾았지만 필터가 지움</span><span><i class="sq off"></i>꺼짐 · 거치지 않음</span></div></div>';
+  stopAnim();
   P.innerHTML = h;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (state.play === sel.id && !reduce) { state.play = null; playFlow(P, F); }
+  else {
+    state.play = null; showUpTo(P, 99, -1);
+    $('stepCap').textContent = '전체 과정 · placeholder를 누르면 처음부터 한 단계씩 보여줘요';
+  }
+  $('replay').addEventListener('click', function () { state.play = sel.id; state.sel = sel.id; render(); });
 }
 
 function recompute() {
@@ -310,7 +376,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
   $('masked').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-id]'); if (!b) return;
-    state.sel = b.dataset.id; render();
+    state.sel = b.dataset.id; state.play = b.dataset.id; render();
     $('processCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   [['mlTh', 'mlOut'], ['vTh', 'vOut']].forEach(function (p) {
