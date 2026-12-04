@@ -547,4 +547,4 @@ node src/observability/server.mjs
 start-demo-ui.cmd      # Windows
 ```
 
-`http://127.0.0.1:8787`이 열려요. 설치(`install.*`)를 먼저 마쳐야 하고, 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
+`http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-creddata-np-mmbert-base`)과 Verifier(`verifier-creddata-np-mmbert-small`)를 켜므로, 설치(`install.*`)와 함께 옆 폴더의 promptguard-model 모델 파일이 필요해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)

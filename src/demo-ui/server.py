@@ -3,8 +3,9 @@
     python src/demo-ui/server.py            (저장소 루트에서, .venv의 Python으로)
 
 - 127.0.0.1에만 열려요. 입력 텍스트는 메모리에서만 쓰고 저장하거나 로그로 남기지 않아요.
-- 탐지기는 이 저장소의 src/detector/detector.json 설정 그대로 올라가요.
-  PG_DETECTOR_ENABLE / PG_DETECTOR_DISABLE / PG_DETECTOR_CANDIDATE_POLICY 같은 환경 변수도 그대로 먹어요.
+- 탐지기는 이 저장소의 src/detector/detector.json 설정으로 올라가요. 데모 기본값으로 ML span 모델
+  (span-creddata-np-mmbert-base)과 Verifier(verifier-creddata-np-mmbert-small)를 켜요(DEMO_DEFAULTS).
+  같은 이름의 환경 변수를 주면 그 값이 우선이고, --rules-only면 detector.json 기본값(규칙만)으로 돌아가요.
 - 응답에는 원문 값을 넣지 않고 위치(UTF-16 offset)만 넣어요. 화면이 이미 원문을 갖고 있으니까요.
 """
 
@@ -24,6 +25,14 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 1024 * 1024
 ML_TYPES = {"ml-span", "ml-v9", "ml-qwen"}
+MODEL_REPO_URL = "https://media.githubusercontent.com/media/capstone-privai/promptguard-model/main"
+# 데모에서 쓰는 모델: ML 기반 detector는 ml_span-mmbert-base, Verifier는 mmbert-small.
+DEMO_DEFAULTS = {
+    "PG_DETECTOR_ENABLE": "ml-span",
+    "PG_ML_CHECKPOINT": "models/span-creddata-np-mmbert-base",
+    "PG_DETECTOR_CANDIDATE_POLICY": "verifier",
+    "PG_VERIFIER_BUNDLE": "models/verifier-creddata-np-mmbert-small",
+}
 
 DETECTOR = None
 CONFIG: dict[str, Any] = {}
@@ -47,8 +56,45 @@ def load(home: Path) -> None:
 
     config_path = Path(os.environ.get("PG_DETECTOR_CONFIG") or home / "src" / "detector" / "detector.json")
     CONFIG = json.loads(config_path.read_text(encoding="utf-8"))
-    DETECTOR = load_detector(config_path)
+    try:
+        DETECTOR = load_detector(config_path)
+    except Exception as exc:  # AdapterUnavailable and friends: explain instead of a traceback
+        explain_load_failure(home, exc)
+        sys.exit(1)
     NORMALIZE = normalize
+
+
+def explain_load_failure(home: Path, exc: Exception) -> None:
+    """모델을 못 불러올 때 무엇을 받으면 되는지 한국어로 알려줘요."""
+    model_repo = (home / "src" / "detector" / "../../../promptguard-model").resolve()
+    print(f"\n탐지기를 시작하지 못했어요: {exc}\n", file=sys.stderr)
+    if not (model_repo / "src").is_dir():
+        print(f"모델 저장소가 없어요. 이 저장소 옆에 받아 주세요:\n  cd {home.parent} && git clone https://github.com/capstone-privai/promptguard-model.git\n", file=sys.stderr)
+    bundles = [os.environ.get("PG_ML_CHECKPOINT"), os.environ.get("PG_VERIFIER_BUNDLE")]
+    missing = [b for b in bundles if b and not _weights_ok(model_repo / b)]
+    if missing:
+        print("모델 파일(Git LFS)이 아직 내려받아지지 않았어요. git-lfs 없이 아래 명령으로 받을 수 있어요:", file=sys.stderr)
+        for bundle in missing:
+            for name in ("model.safetensors", "tokenizer.json"):
+                print(f'  curl -L --fail -o "{model_repo / bundle / name}" {MODEL_REPO_URL}/{bundle}/{name}', file=sys.stderr)
+        print("", file=sys.stderr)
+    if "dependencies" in str(exc) or "torch" in str(exc):
+        # 진짜 원인(빠진 모듈 이름)은 예외 체인 안에 있어요. 예: Verifier가 쓰는 scikit-learn.
+        cause, missing_mod = exc, None
+        while cause is not None:
+            if isinstance(cause, ImportError) and getattr(cause, "name", None):
+                missing_mod = cause.name
+            cause = cause.__cause__ or cause.__context__
+        if missing_mod:
+            print(f"빠진 파이썬 모듈: {missing_mod}", file=sys.stderr)
+        pip = home / ".venv/bin/pip"
+        print(f"ML·Verifier 패키지를 설치해 주세요:\n  {pip} install torch \"transformers>=4.51,<5\" numpy scikit-learn pyyaml psutil\n", file=sys.stderr)
+    print("모델 없이 규칙 모듈만으로 먼저 보려면:  ./start-demo-ui.sh --rules-only", file=sys.stderr)
+
+
+def _weights_ok(folder: Path) -> bool:
+    weights = folder / "model.safetensors"
+    return weights.is_file() and weights.stat().st_size > 1024 * 1024
 
 
 def utf16_table(text: str) -> list[int]:
@@ -223,7 +269,11 @@ def main() -> None:
     parser.add_argument("--promptguard", help="promptguard-claude-demoV0 폴더 (기본: 이 저장소)")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--rules-only", action="store_true", help="ML·Verifier 없이 detector.json 기본값(규칙 모듈만)으로 실행")
     args = parser.parse_args()
+    if not args.rules_only:
+        for key, value in DEMO_DEFAULTS.items():
+            os.environ.setdefault(key, value)
     home = find_home(args.promptguard)
     print(f"탐지기 불러오는 중: {home}", flush=True)
     load(home)
