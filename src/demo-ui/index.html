@@ -26,6 +26,7 @@ button{font-family:inherit;cursor:pointer}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #1D4ED8;outline-offset:2px}
 .chip{font-size:13px;padding:6px 12px;min-height:32px;border-radius:999px;border:1px solid #D5D8DE;background:#fff;color:#15171A}
 .chip.on{background:#15171A;border-color:#15171A;color:#fff}
+.chip.custom{border-style:dashed}.chip.custom.on{border-style:solid}
 #samples{display:inline-flex;gap:8px;flex-wrap:wrap}
 #verdict{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
 #masked{border:1px solid #E3E5EA;border-radius:10px;background:#FAFBFC;padding:14px 16px;font:13px/2.2 'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all;min-height:120px}
@@ -80,7 +81,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
   <section class="card col">
     <div class="row"><h2>원문</h2><span class="muted">프롬프트 · 도구 출력 · 로그</span></div>
     <div><span class="muted" style="font-size:12px;margin-right:8px">예시</span><span id="samples"></span></div>
-    <textarea id="src" aria-label="검사할 원문" rows="16" spellcheck="false"></textarea>
+    <textarea id="src" aria-label="검사할 원문" rows="16" spellcheck="false" placeholder="검사할 원문을 직접 입력하거나 붙여넣으세요. 프롬프트, 설정 파일, 로그, 명령어 무엇이든 돼요.&#10;실제 비밀값 대신 가짜 값으로 시연하세요."></textarea>
     <div class="row muted" style="font-size:12px"><span id="charCount"></span><span>입력하면 바로 다시 검사해요</span></div>
   </section>
   <section class="card col">

@@ -1,6 +1,6 @@
 # 마스킹 과정 데모 UI
 
-원문을 넣으면 LLM으로 나가는 텍스트가 `[PASSWORD_1]` 같은 placeholder로 가려져 나오고, placeholder를 누르면 그 값이 어떤 길로 처리됐는지 순서도로 보여줘요. 발표·시연용이에요.
+예시 버튼으로 시작하거나 **직접 입력** 버튼을 눌러 원하는 텍스트를 넣을 수 있어요. 원문을 넣으면 LLM으로 나가는 텍스트가 `[PASSWORD_1]` 같은 placeholder로 가려져 나오고, placeholder를 누르면 그 값이 어떤 길로 처리됐는지 순서도로 보여줘요. 발표·시연용이에요.
 
 `server.py`는 이 저장소의 **실제 탐지기(pgdetector)** 를 `src/detector/detector.json` 설정 그대로 불러와 검사해요. 순서도의 모든 칸이 실제 결과예요.
 

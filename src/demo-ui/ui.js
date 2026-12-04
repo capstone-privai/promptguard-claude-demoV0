@@ -217,7 +217,7 @@ function render() {
   $('charCount').textContent = t.length.toLocaleString() + '자';
   $('samples').innerHTML = SAMPLES.map(function (s, i) {
     return '<button type="button" class="chip' + (state.sample === i ? ' on' : '') + '" data-sample="' + i + '">' + esc(s.label) + '</button>';
-  }).join('');
+  }).join('') + '<button type="button" class="chip custom' + (state.sample === 'custom' ? ' on' : '') + '" data-sample="custom">직접 입력</button>';
   var items = M.items;
   var sel = items.filter(function (x) { return x.id === state.sel; })[0] || items.filter(function (x) { return x.ph; })[0] || items[0] || null;
   var out = '', pos = 0;
@@ -231,6 +231,7 @@ function render() {
     pos = it.end;
   });
   out += esc(t.slice(pos));
+  if (!t) out = '<span class="muted" style="font-family:\'Noto Sans KR\',sans-serif">왼쪽 원문 칸에 입력하면 LLM으로 나갈 텍스트가 여기에 나와요.</span>';
   $('masked').innerHTML = (M.blocked ? '<div class="blocked">이 요청은 Final Guard에서 막혀요. 아래 순서도에서 이유를 확인하세요.</div>' : '') + out;
   var nM = items.filter(function (i) { return i.ph; }).length, nK = items.length - nM;
   var v = M.blocked ? ['차단', '#FDE2E2', '#991B1B'] : nM ? ['가린 뒤 전송', '#E0ECFF', '#1E40AF'] : ['그대로 전송', '#DCF3E3', '#166534'];
@@ -243,7 +244,7 @@ function render() {
   }).join('') + (nK ? '<span class="pill" style="background:#EEF0F3;color:#3F4652">원문 유지 ' + nK + '</span>' : '');
 
   var P = $('process');
-  if (!sel) { P.innerHTML = '<p class="empty">탐지된 후보가 없어요. 비밀번호, API 키, 접속 URL 같은 값을 넣어보세요.</p>'; $('selHead').innerHTML = ''; return; }
+  if (!sel) { P.innerHTML = '<p class="empty">' + (t ? '탐지된 후보가 없어요. 비밀번호, API 키, 접속 URL 같은 값을 넣어보세요.' : '원문을 입력하면 가려진 값마다 처리 과정을 여기에서 볼 수 있어요.') + '</p>'; $('selHead').innerHTML = ''; return; }
   var sm = sel.ph ? (META[sel.type] || { bg: '#EEF0F3', fg: '#3F4652' }) : { bg: '#EEF0F3', fg: '#3F4652' };
   $('selHead').innerHTML = '<span class="mono" style="font-size:12px;font-weight:500;padding:3px 8px;border-radius:6px;background:' + sm.bg + ';color:' + sm.fg + '">' + esc(sel.ph || '원문 유지') + '</span><span>←</span><span class="mono" style="color:#15171A">' + esc(preview(sel.value)) + '</span>';
   var h = '<p class="sumtext">' + esc(summaryOf(M, sel)) + '</p><div class="scroll">' + flowHTML(M, sel) + '</div>';
@@ -286,10 +287,16 @@ function schedule() { clearTimeout(timer); timer = setTimeout(recompute, state.l
 document.addEventListener('DOMContentLoaded', function () {
   var src = $('src');
   src.value = state.text;
-  src.addEventListener('input', function () { state.text = src.value; state.sel = null; state.sample = -1; schedule(); });
+  src.addEventListener('input', function () { state.text = src.value; state.sel = null; state.sample = 'custom'; schedule(); });
   $('samples').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-sample]'); if (!b) return;
-    var i = +b.dataset.sample; state.text = SAMPLES[i].text; state.sample = i; state.sel = null; src.value = state.text; schedule();
+    state.sel = null;
+    if (b.dataset.sample === 'custom') {
+      // 직접 입력: 원문 칸을 비우고 바로 쓸 수 있게 커서를 넣어요.
+      state.text = ''; state.sample = 'custom'; src.value = ''; schedule(); src.focus();
+      return;
+    }
+    var i = +b.dataset.sample; state.text = SAMPLES[i].text; state.sample = i; src.value = state.text; schedule();
   });
   $('masked').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-id]'); if (!b) return;
