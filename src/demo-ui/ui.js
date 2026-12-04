@@ -250,7 +250,7 @@ function playFlow(P, F) {
       showUpTo(P, k, k);
       cap.textContent = (k + 1) + '/' + (F.last + 1) + ' · ' + F.captions[k];
       cap.className = 'stepcap playing';
-      k++; anim = setTimeout(tick, 900);
+      k++; anim = setTimeout(tick, 2000);
     } else {
       showUpTo(P, 99, -1);
       cap.textContent = '전체 과정 · 진한 선이 이 값이 지나간 길이고, 점선은 지나가지 않은 길이에요';
