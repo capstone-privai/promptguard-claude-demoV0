@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PromptGuard 데모</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F4F5F7;font-family:'Noto Sans KR',system-ui,sans-serif;color:#15171A}
+.wrap{max-width:1280px;margin:0 auto;padding:0 24px 48px}
+.mono{font-family:'JetBrains Mono',monospace}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:24px 0 20px}
+.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand b{font-size:24px;letter-spacing:-0.02em}
+.muted{font-size:13px;color:#5B6270}
+main{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.card{background:#fff;border:1px solid #E3E5EA;border-radius:14px;padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.col{flex:1 1 480px;min-width:0}
+h2{margin:0;font-size:18px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+textarea{width:100%;resize:vertical;border:1px solid #D5D8DE;border-radius:10px;padding:14px 16px;font:13px/1.8 'JetBrains Mono',monospace;color:#15171A;background:#FAFBFC;outline:none;min-height:380px}
+textarea:focus{border-color:#1D4ED8}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #1D4ED8;outline-offset:2px}
+.chip{font-size:13px;padding:6px 12px;min-height:32px;border-radius:999px;border:1px solid #D5D8DE;background:#fff;color:#15171A}
+.chip.on{background:#15171A;border-color:#15171A;color:#fff}
+#samples{display:inline-flex;gap:8px;flex-wrap:wrap}
+#verdict{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+#masked{border:1px solid #E3E5EA;border-radius:10px;background:#FAFBFC;padding:14px 16px;font:13px/2.2 'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all;min-height:120px}
+.ph{font:500 12px/1.4 'JetBrains Mono',monospace;padding:2px 7px;margin:0 1px;border-radius:6px;border:2px solid transparent}
+.keep{font:13px/1.4 'JetBrains Mono',monospace;padding:0 2px;border:none;border-bottom:2px dashed #6B7280;background:transparent;color:#15171A}
+.keep.on{border-bottom-color:#15171A;background:#EEF0F3}
+#legend{display:flex;gap:8px;flex-wrap:wrap}
+.pill{font:500 12px 'JetBrains Mono',monospace;padding:3px 9px;border-radius:999px}
+.thr{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:#3F4652;align-items:center}
+.thr label{display:flex;align-items:center;gap:8px}
+#processCard{margin-top:20px}
+#selHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#5B6270}
+.sumtext{margin:0;font-size:15px;line-height:1.7}
+.scroll{overflow-x:auto;padding-bottom:4px}
+.back{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px dashed #C9D6F2;padding-top:14px}
+.backlabel{font-size:12px;font-weight:700;color:#1D4ED8;margin-right:4px}
+.bnode{font-size:12px;border:1.5px solid #1D4ED8;color:#1E3A8A;border-radius:8px;padding:6px 10px;max-width:260px;word-break:break-all}
+.barr{color:#1D4ED8}
+.diff{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6}
+.diff span{border-radius:6px;padding:4px 8px;word-break:break-all}
+.minus{background:#FDF2F2;border:1px solid #F3D4D4;color:#7F1D1D}
+.plus{background:#EFF8F1;border:1px solid #CFE8D6;color:#14532D}
+.legend2{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:#3F4652}
+.legend2 span{display:flex;align-items:center;gap:6px}
+.ln{width:22px;border-top:2px solid #15171A}.ln.dash{border-top:2px dashed #C7CBD1}
+.sq{width:14px;height:14px;border-radius:4px}.sq.hit{background:#FBE3D3;border:1.5px solid #C2410C}.sq.off{background:#fff;border:1.5px dashed #C7CBD1}
+.mode{display:inline-flex;align-items:center;gap:8px;font-size:12px;padding:6px 12px;border-radius:999px;background:#EEF0F3;color:#3F4652}
+.mode::before{content:"";width:8px;height:8px;border-radius:50%;background:#9CA3AF}
+.mode.live{background:#DCF3E3;color:#14532D}.mode.live::before{background:#16A34A}
+.mode.sim{background:#FEF3C7;color:#78350F}.mode.sim::before{background:#D97706}
+.blocked{margin-bottom:8px;padding:8px 10px;border-radius:8px;background:#FDE2E2;color:#7F1D1D;font-family:'Noto Sans KR',sans-serif}
+.sq.filt{background:#FEF3C7;border:1.5px solid #B45309}
+.empty{margin:0;font-size:14px;color:#5B6270;padding:24px 0;text-align:center}
+.note{margin:20px 0 0;font-size:12px;color:#5B6270}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="pgArrOn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#15171A"/></marker>
+<marker id="pgArrOff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#C7CBD1"/></marker>
+<marker id="pgArrDrop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#B91C1C"/></marker>
+</defs></svg>
+<div class="wrap">
+<header>
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#15171A" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg>
+    <b>PromptGuard</b><span class="muted">크리덴셜 마스킹 데모</span>
+  </div>
+  <span id="mode" class="mode">연결 확인 중…</span>
+</header>
+<main>
+  <section class="card col">
+    <div class="row"><h2>원문</h2><span class="muted">프롬프트 · 도구 출력 · 로그</span></div>
+    <div><span class="muted" style="font-size:12px;margin-right:8px">예시</span><span id="samples"></span></div>
+    <textarea id="src" aria-label="검사할 원문" rows="16" spellcheck="false"></textarea>
+    <div class="row muted" style="font-size:12px"><span id="charCount"></span><span>입력하면 바로 다시 검사해요</span></div>
+  </section>
+  <section class="card col">
+    <div class="row"><div style="display:flex;align-items:center;gap:10px"><h2>LLM으로 나가는 텍스트</h2><span id="verdict"></span></div><span id="summary" class="muted"></span></div>
+    <div id="masked"></div>
+    <div id="legend"></div>
+    <p class="muted" style="margin:0">placeholder를 누르면 어떤 과정을 거쳐 가려졌는지 아래에 보여줘요. 점선 밑줄은 후보였지만 후보 거르기나 Verifier에서 원문 그대로 둔 값이에요.</p>
+    <div class="thr" id="thr">
+      <label>ML 임계값 <input id="mlTh" type="range" min="0.3" max="0.95" step="0.01" value="0.72"><span id="mlOut" class="mono">0.72</span></label>
+      <label>Verifier 임계값 <input id="vTh" type="range" min="0.1" max="0.9" step="0.05" value="0.5"><span id="vOut" class="mono">0.50</span></label>
+    </div>
+  </section>
+</main>
+<section class="card" id="processCard">
+  <div class="row"><h2>마스킹 과정</h2><div id="selHead"></div></div>
+  <div id="process" style="display:flex;flex-direction:column;gap:16px"></div>
+</section>
+<p class="note">server.py로 띄우면 실제 탐지기(src/detector/detector.json 설정 그대로)로 검사하고, 파일로 바로 열면 브라우저 안 시뮬레이션으로 동작해요. 원문은 이 컴퓨터 밖으로 나가지 않아요.</p>
+</div>
+<script src="core.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

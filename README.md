@@ -513,6 +513,7 @@ src/guard/                  production Final Guard
 src/supervisor/             cross-platform lifecycle/readiness/restart supervisor
 src/launcher/               promptguard CLI
 src/audit/                  raw-free audit writer
+src/demo-ui/                masking-process demo UI (real detector, flowchart per placeholder)
 sample-protected-project/   synthetic credential demo
 fixtures/                   labeled positive/negative corpus
 tests/                      detector/span/performance/Mod/Final Guard/observability/E2E tests
@@ -536,3 +537,14 @@ node src/observability/server.mjs
 - Turn ID, 파일 경로, 고유 파일 수와 미제공 metadata는 추측하지 않고 unavailable 표시
 
 [구조·보안 경계·실행 및 테스트 설명](docs/OBSERVABILITY.md)
+
+## 마스킹 과정 데모 UI
+
+원문을 넣으면 LLM으로 나가는 텍스트가 placeholder로 가려져 나오고, placeholder를 누르면 그 값이 어떤 모듈에 걸렸는지, 확실한 후보였는지 애매한 후보라 Verifier로 갔는지, 가려졌는지를 순서도로 보여주는 시연용 화면이에요. 이 저장소의 실제 탐지기를 `detector.json` 설정 그대로 불러와 검사해요.
+
+```bash
+./start-demo-ui.sh     # macOS / Linux
+start-demo-ui.cmd      # Windows
+```
+
+`http://127.0.0.1:8787`이 열려요. 설치(`install.*`)를 먼저 마쳐야 하고, 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
