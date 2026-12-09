@@ -547,7 +547,7 @@ node src/observability/server.mjs
 start-demo-ui.cmd      # Windows
 ```
 
-`http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-creddata-np-mmbert-base`)과 Verifier(`verifier-creddata-np-mmbert-small`)를 켜므로, 설치(`install.*`)와 함께 옆 폴더의 promptguard-model 모델 파일이 필요해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
+`http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-traj-combined-v6-mmbert-base`)과 Verifier(`verifier-traj-combined-v6-mmbert-small`)를 켜요. 이 번들 두 개는 GitHub 모델 저장소에 없어서, 설치(`install.*`)를 마친 뒤 팀 드라이브 `publish-v6` 폴더에서 tar 두 개를 받아 옆 폴더 `promptguard-model\models`에 풀어 둬야 해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
 
 ### 세션 연결 (시연 전용)
 

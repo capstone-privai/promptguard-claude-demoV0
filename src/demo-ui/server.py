@@ -4,13 +4,15 @@
 
 - 127.0.0.1에만 열려요. 입력 텍스트는 메모리에서만 쓰고 저장하거나 로그로 남기지 않아요.
 - 탐지기는 이 저장소의 src/detector/detector.json 설정으로 올라가요. 데모 기본값으로 ML span 모델
-  (span-creddata-np-mmbert-base)과 Verifier(verifier-creddata-np-mmbert-small)를 켜요(DEMO_DEFAULTS).
+  (span-traj-combined-v6-mmbert-base)과 Verifier(verifier-traj-combined-v6-mmbert-small)를 켜요(DEMO_DEFAULTS).
   같은 이름의 환경 변수를 주면 그 값이 우선이고, --rules-only면 detector.json 기본값(규칙만)으로 돌아가요.
+  이 두 번들은 GitHub 모델 저장소에 없어요. 팀 드라이브(publish-v6)에서 받아 promptguard-model/models에 풀어요.
 - 응답에는 원문 값을 넣지 않고 위치(UTF-16 offset)만 넣어요. 화면이 이미 원문을 갖고 있으니까요.
 - 세션 연결(데모 전용, 기본 꺼짐): 환경 변수 PG_DEMO_TOKEN이 있을 때만 /api/live/* 가 생겨요. 시연 실행 스크립트
   (start-demo)가 임의 토큰을 만들어 넘기고, 시연 세션의 훅(src/demo-ui/live-hook)이 프롬프트와 도구 출력 원문을
   보내면 화면에 바로 띄워요. 원문은 메모리에 최근 50개만 두고 파일이나 로그에 쓰지 않아요. 합성 프로젝트
   (sample-protected-project)에서만 쓰세요.
+- 세션이 연결되면 Final Guard의 실제 판정도 보여 줘요: 런처의 감사 기록(guard-audit.jsonl, 원문 없음)을 읽기만 해요.
 """
 
 from __future__ import annotations
@@ -51,14 +53,16 @@ SCAN_TOOL = "mcp__pgdetector__scan_batch"
 # 화면이 이벤트의 검사 결과를 기다리는 최대 시간.
 LIVE_WAIT_SECONDS = 120.0
 ML_TYPES = {"ml-span", "ml-v9", "ml-qwen"}
-MODEL_REPO_URL = "https://media.githubusercontent.com/media/capstone-privai/promptguard-model/main"
-# 데모에서 쓰는 모델: ML 기반 detector는 ml_span-mmbert-base, Verifier는 mmbert-small.
+# 데모에서 쓰는 모델(v6): ML 기반 detector는 ml_span-mmbert-base, Verifier는 mmbert-small.
 DEMO_DEFAULTS = {
     "PG_DETECTOR_ENABLE": "ml-span",
-    "PG_ML_CHECKPOINT": "models/span-creddata-np-mmbert-base",
+    "PG_ML_CHECKPOINT": "models/span-traj-combined-v6-mmbert-base",
     "PG_DETECTOR_CANDIDATE_POLICY": "verifier",
-    "PG_VERIFIER_BUNDLE": "models/verifier-creddata-np-mmbert-small",
+    "PG_VERIFIER_BUNDLE": "models/verifier-traj-combined-v6-mmbert-small",
 }
+# 이 번들은 GitHub 모델 저장소에 없어요. 팀 드라이브의 이 폴더에서 tar로 받아요(내려받는 명령은 안내하지 않아요).
+TEAM_DRIVE_FOLDER = "publish-v6"
+TEAM_DRIVE_BUNDLES = {"span-traj-combined-v6-mmbert-base", "verifier-traj-combined-v6-mmbert-small"}
 
 DETECTOR = None
 CONFIG: dict[str, Any] = {}
@@ -67,6 +71,8 @@ NORMALIZE = None
 LIVE: live.LiveSession | None = None
 LIVE_TOKEN = ""
 LIVE_WORKER: threading.Thread | None = None
+# Final Guard의 감사 기록을 따라 읽는 것. 세션 연결이 켜져 있고 읽을 자리를 알 때만 있어요.
+GUARD_AUDIT: live.GuardAudit | None = None
 
 
 def find_home(arg: str | None) -> Path:
@@ -94,20 +100,25 @@ def load(home: Path) -> None:
     NORMALIZE = normalize
 
 
-def explain_load_failure(home: Path, exc: Exception) -> None:
-    """모델을 못 불러올 때 무엇을 받으면 되는지 한국어로 알려줘요."""
+def explain_load_failure(home: Path, exc: Exception, windows: bool | None = None, env: dict[str, str] | None = None) -> None:
+    """모델을 못 불러올 때 무엇이 없고 어디서 받는지 한국어로 알려줘요. 내려받는 명령은 안내하지 않아요."""
+    windows = os.name == "nt" if windows is None else windows
+    env = os.environ if env is None else env
     model_repo = (home / "src" / "detector" / "../../../promptguard-model").resolve()
     print(f"\n탐지기를 시작하지 못했어요: {exc}\n", file=sys.stderr)
     if not (model_repo / "src").is_dir():
-        print(f"모델 저장소가 없어요. 이 저장소 옆에 받아 주세요:\n  cd {home.parent} && git clone https://github.com/capstone-privai/promptguard-model.git\n", file=sys.stderr)
-    bundles = [os.environ.get("PG_ML_CHECKPOINT"), os.environ.get("PG_VERIFIER_BUNDLE")]
+        print(f"모델 저장소(promptguard-model)가 이 저장소 옆에 없어요. 코드는 저장소에서 받아요(번들은 들어 있지 않아요):\n  cd {home.parent}\n  git clone https://github.com/capstone-privai/promptguard-model.git\n", file=sys.stderr)
+    bundles = [env.get("PG_ML_CHECKPOINT"), env.get("PG_VERIFIER_BUNDLE")]
     missing = [b for b in bundles if b and not _weights_ok(model_repo / b)]
-    if missing:
-        print("모델 파일(Git LFS)이 아직 내려받아지지 않았어요. git-lfs 없이 아래 명령으로 받을 수 있어요:", file=sys.stderr)
-        for bundle in missing:
-            for name in ("model.safetensors", "tokenizer.json"):
-                print(f'  curl -L --fail -o "{model_repo / bundle / name}" {MODEL_REPO_URL}/{bundle}/{name}', file=sys.stderr)
+    ours = [b for b in missing if Path(b).name in TEAM_DRIVE_BUNDLES]
+    if ours:
+        print(f"모델 번들이 없어요. 이 번들은 GitHub 모델 저장소에 없어요.\n팀 드라이브의 {TEAM_DRIVE_FOLDER} 폴더에서 tar {len(ours)}개를 받아 아래 폴더에 풀어 주세요:\n  {model_repo / 'models'}", file=sys.stderr)
+        for bundle in ours:
+            print(f"  - {Path(bundle).name}  (풀면 {model_repo / bundle} 폴더가 생겨요)", file=sys.stderr)
         print("", file=sys.stderr)
+    for bundle in missing:
+        if bundle not in ours:
+            print(f"모델 번들이 없어요: {model_repo / bundle}\n직접 고른 번들이면 그 폴더에 model.safetensors가 있는지 확인해 주세요.\n", file=sys.stderr)
     if "dependencies" in str(exc) or "torch" in str(exc):
         # 진짜 원인(빠진 모듈 이름)은 예외 체인 안에 있어요. 예: Verifier가 쓰는 scikit-learn.
         cause, missing_mod = exc, None
@@ -117,9 +128,30 @@ def explain_load_failure(home: Path, exc: Exception) -> None:
             cause = cause.__cause__ or cause.__context__
         if missing_mod:
             print(f"빠진 파이썬 모듈: {missing_mod}", file=sys.stderr)
-        pip = home / ".venv/bin/pip"
+        pip = f"{home}\\.venv\\Scripts\\pip" if windows else f"{home}/.venv/bin/pip"
         print(f"ML·Verifier 패키지를 설치해 주세요:\n  {pip} install torch \"transformers>=4.51,<5\" numpy scikit-learn pyyaml psutil\n", file=sys.stderr)
-    print("모델 없이 규칙 모듈만으로 먼저 보려면:  ./start-demo-ui.sh --rules-only", file=sys.stderr)
+    print("모델 없이 규칙 모듈만으로 먼저 보려면:  " + ("start-demo-ui.cmd --rules-only" if windows else "./start-demo-ui.sh --rules-only"), file=sys.stderr)
+
+
+def guard_audit_file(home: Path, env: dict[str, str] | None = None) -> Path:
+    """런처가 Final Guard의 감사 기록을 쓰는 자리: PG_AUDIT_PATH(폴더), 없으면 promptguard.config.json의 auditPath."""
+    env = os.environ if env is None else env
+    folder = env.get("PG_AUDIT_PATH")
+    if not folder:
+        try:
+            folder = json.loads((home / "promptguard.config.json").read_text(encoding="utf-8")).get("auditPath")
+        except (OSError, ValueError, AttributeError):
+            folder = None
+    path = Path(folder or ".promptguard/audit")
+    return (path if path.is_absolute() else home / path) / "guard-audit.jsonl"
+
+
+def guard_state() -> dict[str, Any]:
+    """들고 있는 이벤트마다 Final Guard의 실제 판정(없으면 None). 판정 필드만 있고 글은 없어요."""
+    if LIVE is None or GUARD_AUDIT is None:
+        return {"guard_audit": False, "guards": {}}
+    verdicts = live.guard_verdicts(LIVE.times(), GUARD_AUDIT.poll())
+    return {"guard_audit": True, "guards": {str(event_id): verdict for event_id, verdict in verdicts.items()}}
 
 
 def _weights_ok(folder: Path) -> bool:
@@ -349,7 +381,8 @@ class Handler(SimpleHTTPRequestHandler):
         if number < 0:
             return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
         if parts.path == "/api/live/events":
-            return self.send_json(200, LIVE.after(number))
+            # 판정은 이벤트보다 늦게 정해지므로, 새 이벤트가 없어도 들고 있는 이벤트 전부의 판정을 같이 보내요.
+            return self.send_json(200, {**LIVE.after(number), **guard_state()})
         state, event = LIVE.result(number, LIVE_WAIT_SECONDS)
         if state == "missing":
             return self.send_json(404, {"ok": False, "error": "NOT_FOUND"})
@@ -446,25 +479,28 @@ def live_worker(session: live.LiveSession) -> None:
         session.finish(event, result, round((time.perf_counter() - started) * 1000, 1))
 
 
-def make_server(port: int, token: str | None = None) -> ThreadingHTTPServer:
-    """127.0.0.1에만 여는 서버. token이 있을 때만 세션 연결(/api/live/*)을 켜요."""
-    global LIVE, LIVE_TOKEN, LIVE_WORKER
+def make_server(port: int, token: str | None = None, guard_audit: Path | None = None) -> ThreadingHTTPServer:
+    """127.0.0.1에만 여는 서버. token이 있을 때만 세션 연결(/api/live/*)을 켜요.
+
+    guard_audit(guard-audit.jsonl의 경로)를 주면 세션 이벤트에 Final Guard의 실제 판정을 붙여요."""
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     if token:
         LIVE, LIVE_TOKEN = live.LiveSession(), token
+        GUARD_AUDIT = live.GuardAudit(guard_audit) if guard_audit is not None else None
         LIVE_WORKER = threading.Thread(target=live_worker, args=(LIVE,), name="demo-live", daemon=True)
         LIVE_WORKER.start()
     return server
 
 
 def stop_live() -> None:
-    global LIVE, LIVE_TOKEN, LIVE_WORKER
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT
     if LIVE is not None:
         LIVE.close()
     if LIVE_WORKER is not None:
         LIVE_WORKER.join(timeout=5)
-    LIVE, LIVE_TOKEN, LIVE_WORKER = None, "", None
+    LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT = None, "", None, None
     with SCAN_CACHE_LOCK:
         SCAN_CACHE.clear()
 
@@ -486,8 +522,11 @@ def main() -> None:
     print(f"candidate_policy={st['candidate_policy']}  verifier={'on' if st['verifier'] else 'off'}", flush=True)
     for m in st["modules"]:
         print(f"  {m['name']:<18} {m['status']:<9} {m['reason']}", flush=True)
-    server = make_server(args.port, token=os.environ.get("PG_DEMO_TOKEN") or None)
+    token = os.environ.get("PG_DEMO_TOKEN") or None
+    server = make_server(args.port, token=token, guard_audit=guard_audit_file(home) if token else None)
     print("세션 연결: " + ("켜짐 (시연 세션의 프롬프트와 도구 출력을 받아요. 합성 프로젝트 전용)" if LIVE is not None else "꺼짐"), flush=True)
+    if GUARD_AUDIT is not None:
+        print(f"Final Guard 실제 판정: {GUARD_AUDIT.path} 에 새로 쓰이는 줄을 읽어요 (원문은 없는 파일이에요)", flush=True)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"데모: {url}", flush=True)
     if not args.no_browser:

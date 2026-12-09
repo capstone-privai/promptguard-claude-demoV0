@@ -2,7 +2,8 @@
 # 시연 실행 (데모 전용): 데모 화면과 PromptGuard 세션을 같은 탐지기 설정으로 함께 띄워요.
 # 세션에서 보낸 프롬프트와 도구 출력의 원문이 데모 화면(http://127.0.0.1:8787)에 자동으로 떠요.
 #
-#   ./start-demo.sh                ML 기반 detector + Verifier
+#   ./start-demo.sh                ML 기반 detector + Verifier (v6 번들. 팀 드라이브 publish-v6에서 받아
+#                                  옆 폴더 promptguard-model/models 에 풀어 둬야 해요)
 #   ./start-demo.sh --rules-only   규칙 모듈만 (모델 없이)
 #   그 뒤에 적은 인자는 Claude Code로 그대로 넘겨요. 예: ./start-demo.sh --rules-only --model sonnet
 #
@@ -21,13 +22,16 @@ if [ -n "$MODE" ]; then
   unset PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE
 else
   export PG_DETECTOR_ENABLE="${PG_DETECTOR_ENABLE:-ml-span}"
-  export PG_ML_CHECKPOINT="${PG_ML_CHECKPOINT:-models/span-creddata-np-mmbert-base}"
+  export PG_ML_CHECKPOINT="${PG_ML_CHECKPOINT:-models/span-traj-combined-v6-mmbert-base}"
   export PG_DETECTOR_CANDIDATE_POLICY="${PG_DETECTOR_CANDIDATE_POLICY:-verifier}"
-  export PG_VERIFIER_BUNDLE="${PG_VERIFIER_BUNDLE:-models/verifier-creddata-np-mmbert-small}"
+  export PG_VERIFIER_BUNDLE="${PG_VERIFIER_BUNDLE:-models/verifier-traj-combined-v6-mmbert-small}"
   # Final Guard가 탐지기를 기다리는 시간(ms). 모델을 쓰면 세션의 첫 요청 검사가 제품 기본값(5초)보다 오래 걸릴 수 있어요.
   # 시연에서만 늘려요. 제품 기본값(promptguard.config.json)은 그대로예요.
   export PG_DETECTOR_TIMEOUT_MS="${PG_DETECTOR_TIMEOUT_MS:-60000}"
 fi
+# 이미 가린 접속 주소(user:[PASSWORD_1]@host:5440/orders)의 포트와 경로를 다시 잡는 오탐을 걸러요. 제품 기본값은 꺼짐이고
+# 시연에서만 켜요. 데모 서버와 세션의 탐지기 두 개가 모두 이 값을 읽어요.
+export PG_DETECTOR_PLACEHOLDER_KEY_FILTER="${PG_DETECTOR_PLACEHOLDER_KEY_FILTER:-on}"
 # gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 #   예: PG_GITLEAKS_BIN=/usr/local/bin/gitleaks ./start-demo.sh
 if [ -n "${PG_GITLEAKS_BIN:-}" ]; then export PG_GITLEAKS_BIN; fi
@@ -66,7 +70,7 @@ write_launch() {
   ( umask 077
     {
       echo '#!/usr/bin/env bash'
-      for name in PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE PG_GITLEAKS_BIN PG_DEMO_TOKEN; do
+      for name in PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE PG_DETECTOR_PLACEHOLDER_KEY_FILTER PG_GITLEAKS_BIN PG_AUDIT_PATH PG_DEMO_TOKEN; do
         if [ -n "${!name:-}" ]; then printf 'export %s=%q\n' "$name" "${!name}"; else printf 'unset %s\n' "$name"; fi
       done
       printf 'cd %q && exec %q src/demo-ui/server.py --port %q %s\n' "$ROOT" "$PY" "$PG_DEMO_PORT" "$SERVER_ARGS"

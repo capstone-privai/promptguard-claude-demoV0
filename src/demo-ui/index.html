@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PromptGuard 데모</title>
+<title>Mosaic-Credential 데모</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -40,7 +40,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 #processCard{margin-top:20px}
 #selHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#5B6270}
 .sumtext{margin:0;font-size:15px;line-height:1.7}
-.scroll{overflow-x:auto;padding-bottom:4px}
+/* 순서도는 ui.js의 fitFlow가 이 칸의 폭에 맞춰 줄여요. 그래서 가로 스크롤 없이 넘치는 부분만 숨겨요. */
+.scroll{overflow:hidden;padding:4px}
 .back{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px dashed #C9D6F2;padding-top:14px}
 .backlabel{font-size:12px;font-weight:700;color:#1D4ED8;margin-right:4px}
 .bnode{font-size:12px;border:1.5px solid #1D4ED8;color:#1E3A8A;border-radius:8px;padding:6px 10px;max-width:260px;word-break:break-all}
@@ -58,6 +59,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .mode.live{background:#DCF3E3;color:#14532D}.mode.live::before{background:#16A34A}
 .mode.sim{background:#FEF3C7;color:#78350F}.mode.sim::before{background:#D97706}
 .blocked{margin-bottom:8px;padding:8px 10px;border-radius:8px;background:#FDE2E2;color:#7F1D1D;font-family:'Noto Sans KR',sans-serif}
+.realv{margin-bottom:8px;padding:8px 10px;border-radius:8px;background:#EEF0F3;color:#1F2937;font-family:'Noto Sans KR',sans-serif}
 .sq.filt{background:#FEF3C7;border:1.5px solid #B45309}
 .fs{opacity:0;transition:opacity .45s ease}
 .fs.show{opacity:1}
@@ -95,7 +97,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 <header>
   <div class="brand">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#15171A" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg>
-    <b>PromptGuard</b><span class="muted">크리덴셜 마스킹 데모</span>
+    <b>Mosaic-Credential</b><span class="muted">크리덴셜 마스킹 데모</span>
   </div>
   <span id="mode" class="mode">연결 확인 중…</span>
 </header>

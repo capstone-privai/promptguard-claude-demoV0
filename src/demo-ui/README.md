@@ -6,30 +6,35 @@
 
 ## 실행
 
-데모는 기본으로 **ML 기반 detector `ml_span-mmbert-base`**(`models/span-creddata-np-mmbert-base`)와 **Verifier `mmbert-small`**(`models/verifier-creddata-np-mmbert-small`)을 켜고, `candidate_policy=verifier`로 돌아요. 강한 후보는 바로 가리고, 애매한 후보만 Verifier가 다시 판정해요.
+데모는 기본으로 **ML 기반 detector `ml_span-mmbert-base`**(`models/span-traj-combined-v6-mmbert-base`)와 **Verifier `mmbert-small`**(`models/verifier-traj-combined-v6-mmbert-small`)을 켜고, `candidate_policy=verifier`로 돌아요. 강한 후보는 바로 가리고, 애매한 후보만 Verifier가 다시 판정해요. 기준값은 번들 파일에 들어 있는 값을 그대로 써요(span 0.782, Verifier 0.0529).
 
 1. 이 저장소에서 `install.sh` / `install.cmd`로 설치를 마쳐요(CredSweeper 등이 `.venv`에 설치돼요).
-2. 모델 저장소를 이 저장소 **옆 폴더**에 받고, 두 모델 파일을 내려받아요. git-lfs가 없어도 `curl`로 받을 수 있어요.
+2. 모델 저장소(promptguard-model, 코드)가 이 저장소 **옆 폴더**에 있어야 해요. 번들 두 개는 GitHub 모델 저장소에 없어요. **팀 드라이브 `publish-v6` 폴더에서 tar 두 개를 받아 `promptguard-model\models`에 풀어요.** 다른 곳에서 받지 않아요.
 
-   ```bash
-   cd ..   # 이 저장소의 부모 폴더
-   git clone https://github.com/capstone-privai/promptguard-model.git
-   U=https://media.githubusercontent.com/media/capstone-privai/promptguard-model/main/models
-   for m in span-creddata-np-mmbert-base verifier-creddata-np-mmbert-small; do
-     for f in model.safetensors tokenizer.json; do curl -L --fail -o promptguard-model/models/$m/$f $U/$m/$f; done
-   done
+   ```
+   promptguard-model/models/span-traj-combined-v6-mmbert-base/        (span_bundle.json, model.safetensors, tokenizer.json ...)
+   promptguard-model/models/verifier-traj-combined-v6-mmbert-small/   (bundle.json, model.safetensors, tokenizer.json ...)
    ```
 
-3. ML·Verifier 패키지를 설치해요: `.venv/bin/pip install torch "transformers>=4.51,<5" numpy scikit-learn pyyaml psutil` (Verifier는 scikit-learn도 필요해요)
+3. ML·Verifier 패키지를 설치해요(Verifier는 scikit-learn도 필요해요).
+
+   ```
+   .venv\Scripts\pip install torch "transformers>=4.51,<5" numpy scikit-learn pyyaml psutil     (Windows)
+   .venv/bin/pip install torch "transformers>=4.51,<5" numpy scikit-learn pyyaml psutil         (macOS / Linux)
+   ```
+
 4. 저장소 루트에서 실행해요.
 
-   ```bash
-   ./start-demo-ui.sh                 # macOS / Linux
-   start-demo-ui.cmd                  # Windows
-   ./start-demo-ui.sh --rules-only    # 모델 없이 규칙 모듈만 (detector.json 기본값)
+   ```
+   start-demo-ui.cmd                  (Windows)
+   start-demo-ui.cmd --rules-only     (Windows, 모델 없이 규칙 모듈만. detector.json 기본값)
+   ./start-demo-ui.sh                 (macOS / Linux)
+   ./start-demo-ui.sh --rules-only
    ```
 
-브라우저가 `http://127.0.0.1:8787/` 로 열려요. 상단에 **실제 탐지기 연결됨 · candidate_policy=verifier · Verifier on**이 뜨면 돼요. 모델 파일이나 패키지가 없으면 서버가 시작하지 않고, 무엇을 받으면 되는지 터미널에 알려줘요.
+브라우저가 `http://127.0.0.1:8787/` 로 열려요. 상단에 **실제 탐지기 연결됨 · candidate_policy=verifier · Verifier on**이 뜨면 돼요. 모델 파일이나 패키지가 없으면 서버가 시작하지 않고, 무엇이 없는지와 어디서 받는지(팀 드라이브 `publish-v6`)를 터미널에 알려줘요.
+
+시작 스크립트는 `PG_DETECTOR_PLACEHOLDER_KEY_FILTER=on`도 켜요. 이미 가린 접속 주소(`user:[PASSWORD_1]@host:5440/orders`)에서 포트와 경로를 비밀번호로 다시 잡는 오탐을 거르는 옵션이에요(제품 기본값은 꺼짐. 이 옵션의 코드가 없는 브랜치에서는 아무 일도 하지 않아요).
 
 다른 번들을 쓰려면 같은 이름의 환경 변수로 덮어써요(`PG_ML_CHECKPOINT`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_CANDIDATE_POLICY`). Mac GPU를 쓰려면 `PG_ML_DEVICE=mps`, 느려서 시간 초과가 나면 `PG_ML_TIMEOUT_SECONDS=10`을 앞에 붙여요.
 
@@ -47,7 +52,8 @@ placeholder를 누르면 "원래 내용" 칸부터 시작해 그 값이 지나�
 | 강한 후보 / 애매한 후보 | `strength=strong`은 강한 후보로 바로 가림, `ambiguous`는 애매한 후보로 Verifier에 감 (`union` 정책이면 모두 바로 가림) |
 | Verifier (mmbert-small) | 애매한 후보의 `verifier_score`와 번들 기준값. 기준 이상이면 가림, 미만이면 원문 유지 |
 | 내보낼 내용 | 실제 `findings`를 Native Mod의 `redactText`와 같은 규칙(위에서부터 번호, 같은 값은 같은 번호)으로 치환 |
-| Final Guard | 가린 텍스트를 같은 탐지기로 다시 검사한 남은 값 개수. 탐지 오류나 남은 값이 있으면 차단 |
+| Final Guard · 이 글만 다시 검사한 결과 | 가린 텍스트를 같은 탐지기로 다시 검사한 남은 값 개수. 탐지 오류나 남은 값이 있으면 차단. 화면이 계산한 값이에요 |
+| Final Guard · 실제 판정 | 세션이 연결됐을 때만. 세션의 Final Guard가 실제 요청에 내린 판정(통과/차단, 이유, 종류와 개수)을 감사 기록 `guard-audit.jsonl`에서 읽어 보여줘요. 요청 전체에 대한 판정이라 위 칸과 다를 수 있어요 |
 
 어댑터가 스스로 거른 값(예: `assignment_code`)은 탐지기가 개수만 알려줘서 순서도 아래에 개수로만 보여줘요. "돌아올 때"(명령 원복 → 실행 → tool_output 재탐지)는 Native Mod 동작을 설명하는 그림이고, 이 데모에서 실제로 명령을 실행하지는 않아요.
 

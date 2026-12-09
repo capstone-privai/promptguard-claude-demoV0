@@ -1,4 +1,4 @@
-/* PromptGuard 데모 화면.
+/* Mosaic-Credential(PromptGuard) 데모 화면.
  * server.py가 떠 있으면 실제 pgdetector 결과(/api/explain)로, 아니면 core.js의 시뮬레이션으로 같은 순서도를 그려요.
  */
 var state = { text: SAMPLES[0].text, sel: null, play: null, sample: 0, mlTh: 0.72, vTh: 0.5, live: null, model: null, seq: 0, ev: null };
@@ -16,12 +16,19 @@ function phType(p) { var m = /^\[([A-Z0-9_]+)_\d+\]$/.exec(p || ''); return m ? 
 var LABEL = { 'credsweeper': 'CredSweeper', 'gitleaks': 'gitleaks', 'promptguard-rules': '자체 규칙', 'shell-aware': 'shell-aware', 'ml-span': 'ml_span-mmbert-base' };
 // 데모에서 쓰는 ML 모듈은 ml-span(mmBERT-base 번들) 하나라 다른 ML 어댑터는 칸을 만들지 않아요.
 var SHOWN_ML = ['ml-span'];
-var FILTER_KO = { html_fragment: 'HTML 조각', css_value: 'CSS 값', template: '템플릿·변수', code_fragment: '코드 조각', dummy_value: '더미 값' };
+var FILTER_KO = { html_fragment: 'HTML 조각', css_value: 'CSS 값', template: '템플릿·변수', code_fragment: '코드 조각', dummy_value: '더미 값', placeholder_key: '자리표시자를 키로 읽음' };
 function S(kind, badge, sub, bk) { return { kind: kind, badge: badge, sub: sub, bk: bk }; }
 function shortReason(r) { return /not found|missing|not installed/i.test(r || '') ? '설치 안 됨 · 건너뜀' : (r || '건너뜀'); }
+// Final Guard가 요청을 막은 이유(감사 기록의 코드)를 화면 말로. 모르는 코드는 그대로 보여요.
+var GUARD_REASON_KO = { DETECTOR_FINDINGS: '남은 값 발견', DETECTOR_TIMEOUT: '탐지기 시간 초과', DETECTOR_UNAVAILABLE: '탐지기 응답 없음', DETECTOR_ERROR: '탐지기 오류' };
+function guardReason(G) {
+  var types = G.finding_types && G.finding_types.length ? ' · ' + G.finding_types.join(', ') + ' ' + G.finding_count + '개' : '';
+  return (GUARD_REASON_KO[G.reason] || G.reason || '차단') + types + (G.requests > 1 ? ' · 요청 ' + G.requests + '개 중 ' + G.blocked + '개' : '');
+}
 
-/* ---------- 실제 탐지기 결과 → 순서도 모델 ---------- */
-function liveModel(text, R) {
+/* ---------- 실제 탐지기 결과 → 순서도 모델 ----------
+ * G: 세션 이벤트일 때만. Final Guard의 실제 판정(/api/live/events의 guards), 아직 요청 전이면 { wait: true }. */
+function liveModel(text, R, G) {
   var st = R.status, scan = R.scan, policy = st.candidate_policy, ver = st.verifier;
   var mods = [];
   st.modules.forEach(function (m) {
@@ -120,13 +127,23 @@ function liveModel(text, R) {
   });
   items.sort(function (a, b) { return a.start - b.start; });
 
+  // fg: 이 글만 가린 뒤 다시 검사한 결과(화면이 계산). real: 세션의 Final Guard가 실제 요청에 내린 판정(감사 기록).
+  // 실제 판정은 요청 전체에 대한 것이라 둘이 다를 수 있어요. 실제 판정이 있으면 차단 여부는 그걸 따라요.
   var fg = !scan.ok ? S('drop', '차단', '탐지 오류: ' + (scan.errors || []).join(', '))
     : R.final_guard && R.final_guard.remaining > 0 ? S('drop', '차단', '가린 뒤에도 ' + R.final_guard.remaining + '개 남음')
     : S('pass', '통과', '남은 값 0');
+  var real = null, pending = false;
+  if (G) {
+    pending = !!G.wait;
+    real = G.wait ? S('off', '요청 전', '이 이벤트 뒤에 나간 요청이 아직 없어요')
+      : G.decision === 'block' ? S('drop', '차단', guardReason(G))
+      : S('pass', '통과', G.requests > 1 ? '요청 ' + G.requests + '개 모두 통과' : '요청이 모델 서버로 갔어요');
+    if (!G.wait) blocked = G.decision === 'block';
+  }
   var declined = Object.keys(scan.filtered || {}).map(function (k) { return (FILTER_KO[k] || k) + ' ' + scan.filtered[k] + '개'; });
   var activeN = mods.filter(function (m) { return m.status === 'active'; }).length;
   return {
-    mode: 'live', mods: mods, items: items, fg: fg, blocked: blocked, policy: policy, declined: declined,
+    mode: 'live', mods: mods, items: items, fg: fg, real: real, pending: pending, realBlocked: !!real && !pending && blocked, blocked: blocked, policy: policy, declined: declined,
     statusLine: '실제 탐지기 연결됨 · candidate_policy=' + policy + ' · 탐지 모듈 ' + activeN + '/' + mods.length + ' · Verifier ' + (ver ? 'on' : 'off') + ' · ' + R.elapsed_ms + 'ms'
   };
 }
@@ -165,7 +182,7 @@ function nodeHTML(x, y, w, h, title, s, opt) {
   var k = opt.colors || KIND[s.kind] || KIND.pass, b = opt.colors ? [opt.colors[2], '#FFFFFF'] : (BADGE[s.bk || s.kind] || BADGE.pass);
   var badge = '<span style="font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;white-space:nowrap;background:' + b[0] + ';color:' + b[1] + '">' + esc(s.badge) + '</span>';
   var head = opt.compact ? '<div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><b style="font-size:' + (title.length > 14 ? 11.5 : 13) + 'px;white-space:nowrap">' + esc(title) + '</b>' + badge + '</div>'
-    : '<b style="font-size:13px;line-height:1.3">' + esc(title) + '</b><span>' + badge + '</span>';
+    : '<b style="font-size:' + (opt.small ? 12 : 13) + 'px;line-height:1.3;word-break:keep-all' + (opt.oneLine ? ';white-space:nowrap' : '') + '">' + esc(title) + '</b><span>' + badge + '</span>';
   return '<div class="fs node" data-step="' + (opt.step == null ? 99 : opt.step) + '" style="position:absolute;left:' + x + 'px;top:' + (y - h / 2) + 'px;width:' + w + 'px;height:' + h + 'px;box-sizing:border-box;border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;overflow:hidden;background:' + k[0] + ';border:1.5px ' + k[3] + ' ' + k[1] + ';color:' + k[2] + '">' +
     head + '<span style="font-size:12px;line-height:1.3;' + (opt.mono ? "font-family:'JetBrains Mono',monospace;" : '') + 'word-break:break-all">' + esc(s.sub) + '</span></div>';
 }
@@ -178,9 +195,10 @@ function edge(x1, y1, x2, y2, on, red, step) {
    지나가지 않은 칸과 선은 99를 붙여 재생이 끝난 뒤에 한꺼번에 보여줘요. */
 function flowHTML(M, it) {
   // 순서도: 원래 내용 → 탐지 모듈 → 후보 거르기 → (강한 후보 → 가림) / (애매한 후보 → Verifier) → 내보낼 내용 → Final Guard → 모델 서버
-  var W = { orig: 90, mod: 200, filt: 124, cand: 118, ver: 170, res: 116, fg: 96, model: 90 }, G = 24;
+  // Final Guard는 테두리 안에 칸이 하나(이 글만 다시 검사한 결과) 또는 둘(세션이면 그 위에 실제 판정)이에요. FP는 테두리 여백.
+  var W = { orig: 84, mod: 200, filt: 120, cand: 114, ver: 184, res: 112, fg: 132, model: 86 }, G = 20, FP = 6;
   var X = { orig: 0 }; X.mod = X.orig + W.orig + G; X.filt = X.mod + W.mod + G; X.cand = X.filt + W.filt + G;
-  X.ver = X.cand + W.cand + G; X.res = X.ver + W.ver + G; X.fg = X.res + W.res + 20; X.model = X.fg + W.fg + 20;
+  X.ver = X.cand + W.cand + G; X.res = X.ver + W.ver + G; X.fg = X.res + W.res + 20 + FP; X.model = X.fg + W.fg + FP + 20;
   var WIDTH = X.model + W.model;
   var rules = M.mods.filter(function (m) { return m.family === 'rule'; }), mls = M.mods.filter(function (m) { return m.family === 'ml'; });
   var STEP = 70, BOX = 60, LAB = 26;
@@ -226,7 +244,7 @@ function flowHTML(M, it) {
     k = 4;
     cap.push('Verifier (mmbert-small) 판정 · ' + it.ver.badge + ' · ' + it.ver.sub);
   }
-  h += nodeHTML(X.ver, ay, W.ver, 96, 'Verifier (mmbert-small)', it.ver, { step: verify ? 4 : OFF });
+  h += nodeHTML(X.ver, ay, W.ver, 96, 'Verifier (mmbert-small)', it.ver, { step: verify ? 4 : OFF, oneLine: true });
   p += edge(X.cand + W.cand, ay, X.ver, ay, verify, false, verify ? 4 : OFF);
 
   // 내보낼 내용 → Final Guard → 모델 서버
@@ -237,15 +255,33 @@ function flowHTML(M, it) {
   h += it.ph ? nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('pass', '가림', it.ph), { colors: [m.bg, m.fg, m.fg, 'solid'], mono: true, step: kr })
     : nodeHTML(X.res, mid, W.res, 96, '내보낼 내용', S('keep', '원문 유지', preview(it.value)), { mono: true, step: kr });
   cap.push(it.ph ? '내보낼 내용 · 값 자리를 ' + it.ph + ' 로 바꿔요' : '내보낼 내용 · 원문 그대로 둬요');
-  h += nodeHTML(X.fg, mid, W.fg, 96, 'Final Guard', M.fg, { step: kf });
-  p += edge(X.res + W.res, mid, X.fg, mid, true, false, kf);
-  cap.push('Final Guard · ' + M.fg.badge + ' · ' + M.fg.sub);
-  h += nodeHTML(X.model, mid, W.model, 96, '모델 서버', M.blocked ? S('off', '안 보냄', '요청이 막혔어요') : S('pass', '도착', it.ph ? it.ph + '만 봄' : '원문 그대로'), { step: km });
-  p += edge(X.fg + W.fg, mid, X.model, mid, !M.blocked, false, km);
-  cap.push(M.blocked ? '모델 서버 · 요청이 막혀서 보내지 않아요' : '모델 서버 · ' + (it.ph ? it.ph + '만 받아요' : '원문 그대로 받아요'));
+  // Final Guard 테두리: 세션 이벤트면 실제 판정(감사 기록)을 위에, 이 글만 다시 검사한 결과를 아래에 둬요.
+  var FGH = 108, cards = M.real ? 2 : 1, frameH = LAB + cards * FGH + (cards - 1) * 10 + 8, fTop = mid - frameH / 2, fy = fTop + LAB + FGH / 2;
+  h += '<div class="fs" data-step="' + kf + '" style="position:absolute;left:' + (X.fg - FP) + 'px;top:' + fTop + 'px;width:' + (W.fg + 2 * FP) + 'px;height:' + frameH + 'px;border:1.5px solid #D5D8DE;background:#F7F8FA;border-radius:12px"></div>';
+  h += '<div class="fs" data-step="' + kf + '" style="position:absolute;left:' + (X.fg + 4) + 'px;top:' + (fTop + 5) + 'px;font-size:12px"><b>Final Guard</b></div>';
+  if (M.real) { h += nodeHTML(X.fg, fy, W.fg, FGH, '실제 판정', M.real, { step: kf, small: true }); fy += FGH + 10; }
+  h += nodeHTML(X.fg, fy, W.fg, FGH, '이 글만 다시 검사한 결과', M.fg, { step: kf, small: true });
+  p += edge(X.res + W.res, mid, X.fg - FP, mid, true, false, kf);
+  cap.push(M.real ? 'Final Guard · 실제 판정 ' + M.real.badge + ' · ' + M.real.sub + ' (이 글만 다시 검사한 결과: ' + M.fg.badge + ')' : 'Final Guard · 이 글만 다시 검사한 결과 ' + M.fg.badge + ' · ' + M.fg.sub);
+  var sent = M.blocked ? S('off', '안 보냄', '요청이 막혔어요') : M.pending ? S('off', '요청 전', '아직 요청이 나가지 않았어요') : S('pass', '도착', it.ph ? it.ph + '만 봄' : '원문 그대로');
+  h += nodeHTML(X.model, mid, W.model, 96, '모델 서버', sent, { step: km });
+  p += edge(X.fg + W.fg + FP, mid, X.model, mid, !M.blocked && !M.pending, false, km);
+  cap.push(M.blocked ? '모델 서버 · 요청이 막혀서 보내지 않아요' : M.pending ? '모델 서버 · 아직 요청이 나가지 않았어요' : '모델 서버 · ' + (it.ph ? it.ph + '만 받아요' : '원문 그대로 받아요'));
 
   return { last: km, captions: cap,
-    html: '<div class="flow" style="position:relative;width:' + WIDTH + 'px;height:' + H + 'px"><svg width="' + WIDTH + '" height="' + H + '" style="position:absolute;inset:0" aria-hidden="true">' + p + '</svg>' + h + '</div>' };
+    html: '<div class="flow" data-w="' + WIDTH + '" data-h="' + H + '" style="position:relative;width:' + WIDTH + 'px;height:' + H + 'px"><svg width="' + WIDTH + '" height="' + H + '" style="position:absolute;inset:0" aria-hidden="true">' + p + '</svg>' + h + '</div>' };
+}
+
+/* 순서도를 칸의 폭에 맞춰 줄여요(넓으면 원래 크기). 좁은 창에서 가로로 잘리거나 가로 스크롤이 생기지 않게요. */
+function fitFlow() {
+  var box = document.querySelector('#process .scroll'), flow = box && box.querySelector('.flow');
+  if (!flow) return;
+  var w = +flow.getAttribute('data-w'), h = +flow.getAttribute('data-h'), room = box.clientWidth - 8;
+  var s = room > 0 ? Math.min(1, room / w) : 1;
+  flow.style.transformOrigin = '0 0';
+  flow.style.transform = s < 1 ? 'scale(' + s + ')' : '';
+  box.style.height = Math.ceil(h * s) + 8 + 'px';
+  box.setAttribute('data-scale', s.toFixed(3));
 }
 
 /* 순서도를 한 단계씩 보여줘요. 끝나면 지나가지 않은 길과 요약, 돌아올 때, 바뀐 줄까지 전부 보여줘요. */
@@ -326,7 +362,11 @@ function render() {
   });
   out += esc(t.slice(pos));
   if (!t) out = '<span class="muted" style="font-family:\'Noto Sans KR\',sans-serif">왼쪽 원문 칸에 입력하면 LLM으로 나갈 텍스트가 여기에 나와요.</span>';
-  $('masked').innerHTML = (M.blocked ? '<div class="blocked">이 요청은 Final Guard에서 막혀요. 아래 순서도에서 이유를 확인하세요.</div>' : '') + out;
+  // 세션 이벤트: 실제 판정을 텍스트 위에 한 줄로도 보여요(후보가 없어 순서도가 안 그려지는 글에서도 보이게).
+  var top = M.realBlocked ? '<div class="blocked" id="realVerdict">Final Guard 실제 판정: 차단 · ' + esc(M.real.sub) + '. 이 글이 실린 요청 전체에 대한 판정이에요.</div>'
+    : M.real ? '<div class="realv" id="realVerdict">Final Guard 실제 판정: ' + esc(M.real.badge) + ' · ' + esc(M.real.sub) + '</div>'
+    : M.blocked ? '<div class="blocked">이 글만 다시 검사하면 Final Guard에서 막혀요. 아래 순서도에서 이유를 확인하세요.</div>' : '';
+  $('masked').innerHTML = top + out;
   var nM = items.filter(function (i) { return i.ph; }).length, nK = items.length - nM;
   var v = M.blocked ? ['차단', '#FDE2E2', '#991B1B'] : nM ? ['가린 뒤 전송', '#E0ECFF', '#1E40AF'] : ['그대로 전송', '#DCF3E3', '#166534'];
   $('verdict').textContent = v[0]; $('verdict').style.background = v[1]; $('verdict').style.color = v[2];
@@ -358,6 +398,7 @@ function render() {
   h += '<div class="legend2"><span><i class="ln"></i>이 값이 지나간 길</span><span><i class="ln dash"></i>안 지나간 길</span><span><i class="sq hit"></i>걸림 · 결정한 단계</span><span><i class="sq filt"></i>찾았지만 필터가 지움</span><span><i class="sq off"></i>꺼짐 · 거치지 않음</span></div></div>';
   stopAnim();
   P.innerHTML = h;
+  fitFlow();
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (state.play === sel.id && !reduce) { state.play = null; playFlow(P, F); }
   else {
@@ -372,7 +413,8 @@ function recompute() {
   if (state.ev != null) {
     // 세션 이벤트: 서버가 세션 순서대로 검사해 둔 결과를 써요(번호가 이벤트를 넘어 이어져요).
     var e = evById(state.ev), line = state.model && !state.model.wait ? state.model.statusLine : '실제 탐지기 연결됨';
-    if (e && e.R && e.R.ok) state.model = liveModel(text, e.R);
+    // 감사 기록을 읽을 수 있을 때만 실제 판정 칸이 생겨요(live.audit). 아직 요청 전이면 { wait: true }.
+    if (e && e.R && e.R.ok) state.model = liveModel(text, e.R, live.audit ? (e.g || { wait: true }) : null);
     else state.model = { mode: 'live', statusLine: line, wait: e && e.R ? '이 이벤트는 검사하지 못했어요 (' + e.R.error + ')' : '검사 중이에요. 끝나면 가려진 텍스트가 여기에 나와요.' };
     render(); return;
   }
@@ -400,8 +442,10 @@ function schedule() { clearTimeout(timer); timer = setTimeout(recompute, state.l
 /* ---------- 세션 연결 (데모 전용) ----------
  * start-demo로 띄운 시연 세션의 프롬프트와 도구 출력이 서버에 오면 목록에 올리고, "최신 따라가기"가 켜져 있으면
  * 바로 원문 칸에 띄워요. 검사는 서버가 받은 순서대로 해서 placeholder 번호가 세션처럼 이어져요. */
-var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false };
+var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false, audit: false };
 window.pgLiveTimings = {};
+// 이벤트 번호 → 화면이 보여 주는 Final Guard 실제 판정(확인용). 값은 없고 판정, 이유, 종류, 개수뿐이에요.
+window.pgLiveGuards = {};
 function evById(id) { return live.events.filter(function (e) { return e.id === id; })[0] || null; }
 function two(n) { return (n < 10 ? '0' : '') + n; }
 function clock(ms) { var d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
@@ -412,7 +456,8 @@ function renderLive() {
   var fresh = live.events.filter(function (e) { return !e.seen; }).length;
   $('liveNote').textContent = live.events.length ? '이벤트 ' + live.events.length + '개' + (fresh ? ' · 안 본 것 ' + fresh + '개' : '') : '';
   $('liveList').innerHTML = live.events.length ? live.events.map(function (e) {
-    var res = !e.R ? '검사 중…' : !e.R.ok ? '검사 실패' : !e.R.scan.ok ? '차단' : '가림 ' + (e.R.placeholders || []).length;
+    var res = !e.R ? '검사 중…' : !e.R.ok ? '검사 실패' : !e.R.scan.ok ? '검사 오류' : '가림 ' + (e.R.placeholders || []).length;
+    if (live.audit) res += ' · Guard ' + (!e.g ? '요청 전' : e.g.decision === 'block' ? '차단' : '통과');
     var time = ' · 화면 ' + fmtMs(e.shownMs) + (e.doneMs != null ? ' · 검사 끝 ' + fmtMs(e.doneMs) : '');
     return '<button type="button" class="ev' + (state.ev === e.id ? ' on' : '') + '" data-ev="' + e.id + '"' + (state.ev === e.id ? ' aria-current="true"' : '') + '>' +
       (e.seen ? '' : '<i class="new" title="아직 안 본 이벤트"></i>') +
@@ -446,7 +491,7 @@ function pollLive() {
     live.connected = B.connected;
     if (live.epoch !== null && B.epoch !== live.epoch) {
       // 새 세션: 지난 세션의 이벤트와 번호를 비워요. 화면에 떠 있던 글은 직접 입력으로 남겨요.
-      live.events = []; window.pgLiveTimings = {}; changed = true;
+      live.events = []; window.pgLiveTimings = {}; window.pgLiveGuards = {}; changed = true;
       if (state.ev != null) { state.ev = null; state.sample = 'custom'; schedule(); }
     }
     live.epoch = B.epoch;
@@ -456,7 +501,17 @@ function pollLive() {
       loadResult(e);
     });
     if (live.events.length > 50) live.events.length = 50;
+    // Final Guard의 실제 판정은 이벤트보다 늦게 정해져요. 매번 전부 받아 달라진 것만 반영해요.
+    var guards = B.guards || {}, shownChanged = false;
+    if (live.audit !== !!B.guard_audit) { live.audit = !!B.guard_audit; changed = true; shownChanged = state.ev != null; }
+    live.events.forEach(function (e) {
+      var g = guards[e.id] || null;
+      if (JSON.stringify(g) === JSON.stringify(e.g || null)) return;
+      e.g = g; changed = true; window.pgLiveGuards[e.id] = g;
+      if (state.ev === e.id) shownChanged = true;
+    });
     if (B.events.length && live.follow) return selectEvent(live.events[0].id);
+    if (shownChanged) recompute();
     if (changed || B.events.length) renderLive();
   }).catch(function () { live.busy = false; if (live.connected !== false) { live.connected = false; renderLive(); } });
 }
@@ -480,6 +535,12 @@ function startLive() {
 
 document.addEventListener('DOMContentLoaded', function () {
   var src = $('src');
+  // 창 크기가 바뀌거나 칸의 폭이 달라지면(글꼴이 늦게 뜨거나 스크롤 막대가 생길 때도) 순서도를 다시 맞춰요.
+  window.addEventListener('resize', fitFlow);
+  if (window.ResizeObserver) {
+    var fitWidth = -1;
+    new ResizeObserver(function () { var w = $('process').clientWidth; if (w !== fitWidth) { fitWidth = w; fitFlow(); } }).observe($('process'));
+  }
   src.value = state.text;
   src.addEventListener('input', function () { state.text = src.value; state.sel = null; state.sample = 'custom'; leaveEvent(); schedule(); });
   $('samples').addEventListener('click', function (ev) {

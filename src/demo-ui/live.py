@@ -3,14 +3,19 @@
 - 최근 LIMIT(50)개만 보관하고, 서버가 꺼지면 사라져요. 파일이나 로그에 쓰지 않아요.
 - 번호는 실제 세션(Native Mod)처럼 이벤트를 넘어 이어져요: 같은 값은 같은 placeholder, 종류마다 따로 세요.
 - 합성 프로젝트(sample-protected-project) 시연에만 써요.
+- Final Guard의 실제 판정: 런처가 쓰는 감사 기록(guard-audit.jsonl)을 따라 읽어 이벤트에 붙여요(GuardAudit,
+  guard_verdicts). 그 파일에는 원문이 없고 요청마다 판정, 이유, 종류, 개수, 시각만 있어요.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
 from collections import deque
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 LIMIT = 50
@@ -72,6 +77,108 @@ class Ledger:
         for start, end, placeholder in reversed(self.remask(text, [])):
             out = out[:start] + placeholder + out[end:]
         return out
+
+
+GUARD_ROWS_KEPT = 500
+GUARD_ENDPOINT = "/v1/messages"
+
+
+def parse_guard_row(line: bytes) -> dict[str, Any] | None:
+    """감사 기록 한 줄에서 화면에 쓸 것만 꺼내요: 시각, 판정, 이유, 종류, 개수. 모델 요청이 아니면 None."""
+    try:
+        row = json.loads(line.decode("utf-8"))
+        if not isinstance(row, dict) or row.get("endpoint") != GUARD_ENDPOINT or row.get("decision") not in ("allow", "block"):
+            return None
+        at = datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00")).timestamp()
+    except (ValueError, KeyError, UnicodeDecodeError):
+        return None
+    types = row.get("finding_types") if isinstance(row.get("finding_types"), list) else []
+    count = row.get("finding_count")
+    return {
+        "at": at,
+        "decision": row["decision"],
+        "reason": re.sub(r"[^A-Z0-9_]", "", str(row.get("reason") or ""))[:48],
+        # 종류 이름 모양인 것만 받아요. 이 줄의 다른 글자는 화면으로 가지 않아요.
+        "finding_types": sorted({type_name(t) for t in types if isinstance(t, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_ ]{0,31}", t)}),
+        "finding_count": count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0,
+    }
+
+
+class GuardAudit:
+    """guard-audit.jsonl에 새로 붙는 줄만 따라 읽어요. 서버가 뜨기 전에 있던 줄(지난 세션)은 건너뛰어요."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.rows: deque[dict[str, Any]] = deque(maxlen=GUARD_ROWS_KEPT)
+        self.tail = b""
+        try:
+            self.offset = self.path.stat().st_size
+        except OSError:
+            self.offset = 0
+
+    def poll(self) -> list[dict[str, Any]]:
+        with self.lock:
+            try:
+                size = self.path.stat().st_size
+                if size < self.offset:  # 파일이 새로 만들어졌어요
+                    self.offset, self.tail = 0, b""
+                if size > self.offset:
+                    with self.path.open("rb") as handle:
+                        handle.seek(self.offset)
+                        chunk = handle.read(size - self.offset)
+                    self.offset += len(chunk)
+                    lines = (self.tail + chunk).split(b"\n")
+                    self.tail = lines.pop()  # 아직 다 안 쓰인 줄은 다음에 읽어요
+                    for line in lines:
+                        row = parse_guard_row(line)
+                        if row is not None:
+                            self.rows.append(row)
+            except OSError:
+                pass
+            return list(self.rows)
+
+
+def guard_verdicts(events: list[tuple[int, float]], rows: list[dict[str, Any]]) -> dict[int, dict[str, Any] | None]:
+    """이벤트마다 그 이벤트를 실어 간 요청의 실제 판정. 아직 요청이 없으면 None.
+
+    한 턴에 도구 출력이 여러 개여도 요청은 하나라서, 직전 요청 뒤에 온 이벤트는 모두 다음 요청의 판정을 같이 받아요.
+    다음 이벤트가 오기 전에 요청이 여러 개였으면(제목 만들기, 다시 시도) 그중 하나라도 막혔을 때 차단이에요.
+    events는 (번호, 도착 시각), rows는 parse_guard_row의 결과예요.
+    """
+    out: dict[int, dict[str, Any] | None] = {}
+    group: list[int] = []
+    decided: list[dict[str, Any]] = []
+
+    def close() -> None:
+        verdict = None
+        if decided:
+            blocked = [row for row in decided if row["decision"] == "block"]
+            first = (blocked or decided)[0]
+            verdict = {
+                "decision": "block" if blocked else "allow",
+                "requests": len(decided),
+                "blocked": len(blocked),
+                "reason": first["reason"],
+                "finding_types": sorted({kind for row in blocked for kind in row["finding_types"]}),
+                "finding_count": sum(row["finding_count"] for row in blocked),
+                "at_ms": round(first["at"] * 1000),
+            }
+        for event_id in group:
+            out[event_id] = verdict
+
+    # 같은 시각이면 이벤트가 먼저예요(요청은 이벤트를 받은 뒤에 나가요).
+    timeline = sorted([(at, 0, event_id, None) for event_id, at in events] + [(row["at"], 1, 0, row) for row in rows], key=lambda item: item[:3])
+    for _at, kind, event_id, row in timeline:
+        if kind == 0:
+            if decided:
+                close()
+                group, decided = [], []
+            group.append(event_id)
+        elif group:
+            decided.append(row)
+    close()
+    return out
 
 
 class Event:
@@ -164,6 +271,11 @@ class LiveSession:
                      "received_ms": round(e.received * 1000)} for e in self.events if e.id > number]
             return {"ok": True, "connected": self.connected, "epoch": self.epoch, "last_id": self.next_id - 1,
                     "idle_seconds": None if self.last_seen is None else round(now - self.last_seen, 1), "events": rows}
+
+    def times(self) -> list[tuple[int, float]]:
+        """들고 있는 이벤트의 (번호, 도착 시각). Final Guard의 요청 기록과 맞춰 볼 때 써요."""
+        with self.changed:
+            return [(event.id, event.received) for event in self.events]
 
     def take(self, timeout: float = 0.5) -> tuple[Event, Ledger] | None:
         """다음에 검사할 이벤트와 그 세션의 금고. worker만 불러요."""

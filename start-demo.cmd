@@ -3,7 +3,8 @@ chcp 65001 >nul
 rem 시연 실행 (데모 전용): 데모 화면과 PromptGuard 세션을 같은 탐지기 설정으로 함께 띄워요.
 rem 세션에서 보낸 프롬프트와 도구 출력의 원문이 데모 화면(http://127.0.0.1:8787)에 자동으로 떠요.
 rem
-rem   start-demo.cmd                ML 기반 detector + Verifier
+rem   start-demo.cmd                ML 기반 detector + Verifier (v6 번들. 팀 드라이브 publish-v6에서 받아
+rem                                 옆 폴더 promptguard-model\models 에 풀어 둬야 해요)
 rem   start-demo.cmd --rules-only   규칙 모듈만 (모델 없이)
 rem   그 뒤에 적은 인자는 Claude Code로 그대로 넘겨요. 예: start-demo.cmd --rules-only --model sonnet
 rem
@@ -36,13 +37,16 @@ if defined MODE (
   set "PG_VERIFIER_BUNDLE="
 ) else (
   if not defined PG_DETECTOR_ENABLE set "PG_DETECTOR_ENABLE=ml-span"
-  if not defined PG_ML_CHECKPOINT set "PG_ML_CHECKPOINT=models/span-creddata-np-mmbert-base"
+  if not defined PG_ML_CHECKPOINT set "PG_ML_CHECKPOINT=models/span-traj-combined-v6-mmbert-base"
   if not defined PG_DETECTOR_CANDIDATE_POLICY set "PG_DETECTOR_CANDIDATE_POLICY=verifier"
-  if not defined PG_VERIFIER_BUNDLE set "PG_VERIFIER_BUNDLE=models/verifier-creddata-np-mmbert-small"
+  if not defined PG_VERIFIER_BUNDLE set "PG_VERIFIER_BUNDLE=models/verifier-traj-combined-v6-mmbert-small"
   rem Final Guard가 탐지기를 기다리는 시간(ms). 모델을 쓰면 세션의 첫 요청 검사가 제품 기본값(5초)보다 오래 걸릴 수 있어요.
   rem 시연에서만 늘려요. 제품 기본값(promptguard.config.json)은 그대로예요.
   if not defined PG_DETECTOR_TIMEOUT_MS set "PG_DETECTOR_TIMEOUT_MS=60000"
 )
+rem 이미 가린 접속 주소(user:[PASSWORD_1]@host:5440/orders)의 포트와 경로를 다시 잡는 오탐을 걸러요. 제품 기본값은 꺼짐이고
+rem 시연에서만 켜요. 데모 서버와 세션의 탐지기 두 개가 모두 이 값을 읽어요.
+if not defined PG_DETECTOR_PLACEHOLDER_KEY_FILTER set "PG_DETECTOR_PLACEHOLDER_KEY_FILTER=on"
 rem gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 rem   예: set "PG_GITLEAKS_BIN=C:\tools\gitleaks\gitleaks.exe"
 if not defined PG_GITLEAKS_BIN set "PG_GITLEAKS_BIN="
