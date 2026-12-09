@@ -69,6 +69,20 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 @media (prefers-reduced-motion: reduce){.fs{transition:none}}
 .empty{margin:0;font-size:14px;color:#5B6270;padding:24px 0;text-align:center}
 .note{margin:20px 0 0;font-size:12px;color:#5B6270}
+#liveCard{margin-bottom:20px;gap:12px}
+#liveCard[hidden]{display:none}
+.follow{display:inline-flex;align-items:center;gap:8px;font-size:13px;min-height:32px;cursor:pointer}
+.follow input{width:16px;height:16px}
+#liveList{display:flex;flex-direction:column;gap:6px;max-height:176px;overflow-y:auto}
+.ev{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font-size:13px;padding:7px 10px;border-radius:8px;border:1px solid #E3E5EA;background:#fff;color:#15171A}
+.ev.on{border-color:#15171A;background:#F4F5F7}
+.ev .kind{font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;background:#E0ECFF;color:#1E40AF;white-space:nowrap}
+.ev .kind.tool{background:#EEF0F3;color:#3F4652}
+.ev .t{font-family:'JetBrains Mono',monospace;font-size:12px;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev .meta{font-size:12px;color:#5B6270;white-space:nowrap}
+.ev .new{width:8px;height:8px;border-radius:50%;background:#1D4ED8;flex:none}
+#srcTitle{font:500 12px 'JetBrains Mono',monospace;padding:3px 8px;border-radius:6px;background:#EEF0F3;color:#15171A;word-break:break-all}
+#srcTitle:empty{display:none}
 </style>
 </head>
 <body>
@@ -85,9 +99,16 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
   </div>
   <span id="mode" class="mode">연결 확인 중…</span>
 </header>
+<section class="card" id="liveCard" hidden>
+  <div class="row">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2>세션</h2><span id="liveState" class="mode" role="status">대기 중</span><span id="liveNote" class="muted"></span></div>
+    <label class="follow"><input type="checkbox" id="follow" checked> 최신 따라가기</label>
+  </div>
+  <div id="liveList"></div>
+</section>
 <main>
   <section class="card col">
-    <div class="row"><h2>원문</h2><span class="muted">프롬프트 · 도구 출력 · 로그</span></div>
+    <div class="row"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2>원문</h2><span id="srcTitle"></span></div><span class="muted">프롬프트 · 도구 출력 · 로그</span></div>
     <div><span class="muted" style="font-size:12px;margin-right:8px">예시</span><span id="samples"></span></div>
     <textarea id="src" aria-label="검사할 원문" rows="16" spellcheck="false" placeholder="검사할 원문을 직접 입력하거나 붙여넣으세요. 프롬프트, 설정 파일, 로그, 명령어 무엇이든 돼요.&#10;실제 비밀값 대신 가짜 값으로 시연하세요."></textarea>
     <div class="row muted" style="font-size:12px"><span id="charCount"></span><span>입력하면 바로 다시 검사해요</span></div>

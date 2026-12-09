@@ -1,7 +1,7 @@
 /* PromptGuard 데모 화면.
  * server.py가 떠 있으면 실제 pgdetector 결과(/api/explain)로, 아니면 core.js의 시뮬레이션으로 같은 순서도를 그려요.
  */
-var state = { text: SAMPLES[0].text, sel: null, play: null, sample: 0, mlTh: 0.72, vTh: 0.5, live: null, model: null, seq: 0 };
+var state = { text: SAMPLES[0].text, sel: null, play: null, sample: 0, mlTh: 0.72, vTh: 0.5, live: null, model: null, seq: 0, ev: null };
 
 function esc(v) {
   return String(v).replace(/[&<>"']/g, function (c) {
@@ -11,6 +11,7 @@ function esc(v) {
 function $(id) { return document.getElementById(id); }
 function overlaps(a, b) { return a.start < b.end && b.start < a.end; }
 function uniq(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
+function phType(p) { var m = /^\[([A-Z0-9_]+)_\d+\]$/.exec(p || ''); return m ? m[1] : null; }
 
 var LABEL = { 'credsweeper': 'CredSweeper', 'gitleaks': 'gitleaks', 'promptguard-rules': '자체 규칙', 'shell-aware': 'shell-aware', 'ml-span': 'ml_span-mmbert-base' };
 // 데모에서 쓰는 ML 모듈은 ml-span(mmBERT-base 번들) 하나라 다른 ML 어댑터는 칸을 만들지 않아요.
@@ -49,7 +50,9 @@ function liveModel(text, R) {
   (scan.candidates || []).forEach(function (c, i) {
     var span = { start: c.start, end: c.end };
     var ph = phs.filter(function (p) { return overlaps(p, span); })[0];
-    var it = { id: 'c' + i, start: c.start, end: c.end, type: c.type, value: text.slice(c.start, c.end), ph: ph ? ph.placeholder : null, mods: {} };
+    // found: 탐지기가 이번에 가리기로 한 값. again: 탐지기는 그냥 뒀지만 세션 금고에 있어서 다시 가린 값(세션 이벤트에서만).
+    var found = !!ph && !ph.remask, again = !!ph && !!ph.remask;
+    var it = { id: 'c' + i, start: c.start, end: c.end, type: (ph && phType(ph.placeholder)) || c.type, value: text.slice(c.start, c.end), ph: ph ? ph.placeholder : null, again: again, mods: {} };
     mods.forEach(function (m) { it.mods[m.key] = modState(m, span); });
     var hitN = mods.filter(function (m) { return it.mods[m.key].kind === 'hit'; }).length;
     if (policy === 'union') {
@@ -66,19 +69,32 @@ function liveModel(text, R) {
         it.amb = S('pass', 'Verifier로', '약한 근거만 있음', 'amber');
       }
     } else {
-      it.filter = it.ph ? S('pass', '투표 통과', st.required_votes + '표 이상') : S('keep', '투표 미달', st.required_votes + '표 필요');
-      it.route = it.ph ? 'direct' : 'drop'; it.dropLabel = '투표 미달 → 원문 유지';
+      it.filter = found ? S('pass', '투표 통과', st.required_votes + '표 이상') : S('keep', '투표 미달', st.required_votes + '표 필요');
+      it.route = found ? 'direct' : 'drop'; it.dropLabel = '투표 미달 → 원문 유지';
       it.direct = S('hit', '가림', 'majority 투표 통과');
     }
     if (policy === 'verifier' && ver) {
       if (it.route === 'verify') {
         var sc = c.verifier_score;
         it.ver = sc == null ? S('hit', '실패 → 가림', 'Verifier 오류 시 fail-closed')
-          : (it.ph ? S('hit', '비밀값 ' + sc.toFixed(2), '기준 ' + ver.threshold.toFixed(2) + ' 이상 → 가림') : S('keep', '아님 ' + sc.toFixed(2), '기준 ' + ver.threshold.toFixed(2) + ' 미만 → 원문 유지'));
+          : (found ? S('hit', '비밀값 ' + sc.toFixed(2), '기준 ' + ver.threshold.toFixed(2) + ' 이상 → 가림') : S('keep', '아님 ' + sc.toFixed(2), '기준 ' + ver.threshold.toFixed(2) + ' 미만' + (again ? ' · 세션 금고가 다시 가림' : ' → 원문 유지')));
       } else it.ver = S('off', '안 거침', '애매한 후보만 여기로');
     } else it.ver = S('off', '꺼짐', 'candidate_policy=' + policy);
     if (it.route !== 'direct') it.direct = S('off', '해당 없음', '강한 후보만 이 길로');
     if (!it.amb) it.amb = S('off', '해당 없음', '애매한 후보만 이 길로');
+    items.push(it);
+  });
+
+  // 이번엔 후보가 아니지만 세션 금고에 있어서 다시 가린 값(세션 이벤트에서만 나와요).
+  phs.forEach(function (p, i) {
+    if (!p.remask || items.some(function (it) { return overlaps(it, p); })) return;
+    var it = { id: 'r' + i, start: p.start, end: p.end, type: phType(p.placeholder) || 'CREDENTIAL', value: text.slice(p.start, p.end), ph: p.placeholder, again: true, only: true, mods: {} };
+    mods.forEach(function (m) { it.mods[m.key] = modState(m, p); });
+    it.filter = S('pass', '세션 금고', '이번엔 후보가 아니지만 금고에 있는 값');
+    it.route = 'direct';
+    it.direct = S('hit', '다시 가림', '앞에서 가린 값과 같은 값');
+    it.ver = S('off', '안 거침', '금고가 바로 가림');
+    it.amb = S('off', '해당 없음', '애매한 후보만 이 길로');
     items.push(it);
   });
 
@@ -205,7 +221,7 @@ function flowHTML(M, it) {
   p += edge(X.filt + W.filt, mid, X.cand, ay, verify, false, verify ? k : OFF);
   p += edge(X.filt + W.filt, mid, X.cand, sy, direct, false, direct ? k : OFF);
   p += '<path class="fs" data-step="' + (drop ? k : OFF) + '" d="M' + (X.filt + W.filt) + ' ' + mid + ' L' + (X.res - 2) + ' ' + mid + '" fill="none" stroke-width="2" stroke="' + (drop ? '#B91C1C' : '#C7CBD1') + '"' + (drop ? '' : ' stroke-dasharray="5 4"') + ' marker-end="url(#' + (drop ? 'pgArrDrop' : 'pgArrOff') + ')"></path>';
-  cap.push(verify ? '애매한 후보예요 · ' + it.amb.sub + ' → Verifier로' : direct ? '강한 후보예요 · ' + it.direct.sub : (it.dropLabel || '제외 → 원문 유지'));
+  cap.push(verify ? '애매한 후보예요 · ' + it.amb.sub + ' → Verifier로' : direct ? (it.only ? '세션 금고에 있는 값이에요 · ' : '강한 후보예요 · ') + it.direct.sub : (it.dropLabel || '제외 → 원문 유지'));
   if (verify) {
     k = 4;
     cap.push('Verifier (mmbert-small) 판정 · ' + it.ver.badge + ' · ' + it.ver.sub);
@@ -268,8 +284,10 @@ function summaryOf(M, it) {
   if (filt.length) a += ' ' + filt.join(' · ') + '이(가) 찾았지만 필터가 지웠어요.';
   if (off.length) a += ' (' + off.join(' · ') + '은(는) 꺼져 있거나 건너뛰었어요.)';
   var b = it.route === 'drop' ? ' → ' + (it.dropLabel || '원문 유지') + '.'
-    : it.route === 'verify' ? ' → 애매한 후보라 Verifier로 갔고 ' + (it.ph ? '비밀값으로 판정해 가렸어요: ' + it.ph : '비밀값이 아니라고 봐서 원문 그대로 나가요.')
+    : it.route === 'verify' ? ' → 애매한 후보라 Verifier로 갔고 ' + (it.ph && !it.again ? '비밀값으로 판정해 가렸어요: ' + it.ph : '비밀값이 아니라고 봐서 원문 그대로 나가요.')
+    : it.only ? ' → 탐지기는 이번에 못 찾았지만, 앞에서 이미 가린 값이라 세션 금고가 같은 placeholder로 다시 가렸어요: ' + it.ph
     : M.policy === 'union' ? ' → union 정책이라 바로 가렸어요: ' + it.ph : ' → 강한 후보라 Verifier 없이 바로 가렸어요: ' + it.ph;
+  if (it.again && !it.only) b += ' 다만 앞에서 이미 가린 값이라 세션 금고가 ' + it.ph + '(으)로 다시 가려서, 모델에는 placeholder로 나가요.';
   return a + b;
 }
 
@@ -284,6 +302,16 @@ function render() {
   $('samples').innerHTML = SAMPLES.map(function (s, i) {
     return '<button type="button" class="chip' + (state.sample === i ? ' on' : '') + '" data-sample="' + i + '">' + esc(s.label) + '</button>';
   }).join('') + '<button type="button" class="chip custom' + (state.sample === 'custom' ? ' on' : '') + '" data-sample="custom">직접 입력</button>';
+  var cur = state.ev != null ? evById(state.ev) : null;
+  $('srcTitle').textContent = cur ? cur.title : '';
+  if (M.wait) {
+    // 세션 이벤트의 검사가 아직 안 끝났어요. 가리기 전 글을 '나가는 텍스트' 칸에 보여주지 않아요.
+    stopAnim();
+    $('masked').innerHTML = '<span class="muted" style="font-family:\'Noto Sans KR\',sans-serif">' + esc(M.wait) + '</span>';
+    $('verdict').textContent = ''; $('verdict').style.background = 'transparent'; $('summary').textContent = ''; $('legend').innerHTML = ''; $('selHead').innerHTML = '';
+    $('process').innerHTML = '<p class="empty">' + esc(M.wait) + '</p>';
+    return;
+  }
   var items = M.items;
   var sel = items.filter(function (x) { return x.id === state.sel; })[0] || items.filter(function (x) { return x.ph; })[0] || items[0] || null;
   var out = '', pos = 0;
@@ -341,6 +369,13 @@ function render() {
 
 function recompute() {
   var text = state.text, seq = ++state.seq;
+  if (state.ev != null) {
+    // 세션 이벤트: 서버가 세션 순서대로 검사해 둔 결과를 써요(번호가 이벤트를 넘어 이어져요).
+    var e = evById(state.ev), line = state.model && !state.model.wait ? state.model.statusLine : '실제 탐지기 연결됨';
+    if (e && e.R && e.R.ok) state.model = liveModel(text, e.R);
+    else state.model = { mode: 'live', statusLine: line, wait: e && e.R ? '이 이벤트는 검사하지 못했어요 (' + e.R.error + ')' : '검사 중이에요. 끝나면 가려진 텍스트가 여기에 나와요.' };
+    render(); return;
+  }
   if (!state.live) { state.model = simModel(text); render(); return; }
   fetch('/api/explain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text }) })
     .then(function (r) { return r.json(); })
@@ -358,15 +393,98 @@ function recompute() {
 }
 
 var timer = null;
+// 원문을 고치거나 예시를 누르면 세션 이벤트 보기에서 나와요. 따라가기가 켜져 있으면 다음 이벤트가 다시 화면을 바꿔요.
+function leaveEvent() { if (state.ev == null) return; state.ev = null; renderLive(); }
 function schedule() { clearTimeout(timer); timer = setTimeout(recompute, state.live ? 200 : 0); }
+
+/* ---------- 세션 연결 (데모 전용) ----------
+ * start-demo로 띄운 시연 세션의 프롬프트와 도구 출력이 서버에 오면 목록에 올리고, "최신 따라가기"가 켜져 있으면
+ * 바로 원문 칸에 띄워요. 검사는 서버가 받은 순서대로 해서 placeholder 번호가 세션처럼 이어져요. */
+var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false };
+window.pgLiveTimings = {};
+function evById(id) { return live.events.filter(function (e) { return e.id === id; })[0] || null; }
+function two(n) { return (n < 10 ? '0' : '') + n; }
+function clock(ms) { var d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
+function fmtMs(ms) { return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's'; }
+function renderLive() {
+  $('liveState').textContent = live.connected ? '세션 연결됨' : '대기 중';
+  $('liveState').className = 'mode' + (live.connected ? ' live' : '');
+  var fresh = live.events.filter(function (e) { return !e.seen; }).length;
+  $('liveNote').textContent = live.events.length ? '이벤트 ' + live.events.length + '개' + (fresh ? ' · 안 본 것 ' + fresh + '개' : '') : '';
+  $('liveList').innerHTML = live.events.length ? live.events.map(function (e) {
+    var res = !e.R ? '검사 중…' : !e.R.ok ? '검사 실패' : !e.R.scan.ok ? '차단' : '가림 ' + (e.R.placeholders || []).length;
+    var time = ' · 화면 ' + fmtMs(e.shownMs) + (e.doneMs != null ? ' · 검사 끝 ' + fmtMs(e.doneMs) : '');
+    return '<button type="button" class="ev' + (state.ev === e.id ? ' on' : '') + '" data-ev="' + e.id + '"' + (state.ev === e.id ? ' aria-current="true"' : '') + '>' +
+      (e.seen ? '' : '<i class="new" title="아직 안 본 이벤트"></i>') +
+      '<span class="meta mono">' + clock(e.received_ms) + '</span><span class="kind' + (e.kind === 'prompt' ? '' : ' tool') + '">' + (e.kind === 'prompt' ? '프롬프트' : '도구 출력') + '</span>' +
+      '<span class="t">' + esc(e.title) + '</span><span class="meta">' + e.text.length.toLocaleString() + '자 · ' + res + time + '</span></button>';
+  }).join('') : '<p class="empty" style="padding:8px 0">시연 세션에서 프롬프트를 보내거나 도구가 실행되면 여기에 떠요.</p>';
+}
+function selectEvent(id) {
+  var e = evById(id); if (!e) return;
+  state.ev = id; state.text = e.text; state.sample = 'live'; state.sel = null; e.seen = true;
+  $('src').value = e.text;
+  clearTimeout(timer); recompute(); renderLive();
+}
+function loadResult(e) {
+  fetch('/api/live/explain?id=' + e.id).then(function (r) { return r.json(); }).catch(function () { return { ok: false, error: 'DISCONNECTED' }; }).then(function (R) {
+    if (evById(e.id) !== e) return; // 그 사이 새 세션이 시작됨
+    e.R = R; if (R.event) e.title = R.event.title;
+    e.doneMs = Date.now() - e.received_ms;
+    window.pgLiveTimings[e.id] = { kind: e.kind, title: e.title, chars: e.text.length, shown_ms: e.shownMs, done_ms: e.doneMs, scan_ms: R.timing ? R.timing.scan_ms : null, ready_ms: R.timing ? R.timing.ready_ms : null };
+    if (state.ev === e.id) recompute();
+    renderLive();
+  });
+}
+function pollLive() {
+  if (live.busy) return;
+  live.busy = true;
+  fetch('/api/live/events?after=' + live.lastId).then(function (r) { return r.json(); }).then(function (B) {
+    live.busy = false;
+    if (!B.ok) return;
+    var changed = live.connected !== B.connected;
+    live.connected = B.connected;
+    if (live.epoch !== null && B.epoch !== live.epoch) {
+      // 새 세션: 지난 세션의 이벤트와 번호를 비워요. 화면에 떠 있던 글은 직접 입력으로 남겨요.
+      live.events = []; window.pgLiveTimings = {}; changed = true;
+      if (state.ev != null) { state.ev = null; state.sample = 'custom'; schedule(); }
+    }
+    live.epoch = B.epoch;
+    B.events.forEach(function (e) {
+      e.shownMs = Date.now() - e.received_ms; e.seen = false; e.R = null; e.doneMs = null;
+      live.events.unshift(e); live.lastId = Math.max(live.lastId, e.id);
+      loadResult(e);
+    });
+    if (live.events.length > 50) live.events.length = 50;
+    if (B.events.length && live.follow) return selectEvent(live.events[0].id);
+    if (changed || B.events.length) renderLive();
+  }).catch(function () { live.busy = false; if (live.connected !== false) { live.connected = false; renderLive(); } });
+}
+function startLive() {
+  $('liveCard').hidden = false;
+  renderLive();
+  $('follow').addEventListener('change', function () {
+    live.follow = $('follow').checked;
+    if (live.follow && live.events.length) selectEvent(live.events[0].id);
+  });
+  $('liveList').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-ev]'); if (!b) return;
+    var id = +b.dataset.ev;
+    // 지난 이벤트를 다시 보는 동안 새 이벤트가 화면을 바꾸지 않게 따라가기를 꺼요.
+    if (live.follow && live.events[0] && live.events[0].id !== id) { live.follow = false; $('follow').checked = false; }
+    selectEvent(id);
+  });
+  pollLive();
+  setInterval(pollLive, 300);
+}
 
 document.addEventListener('DOMContentLoaded', function () {
   var src = $('src');
   src.value = state.text;
-  src.addEventListener('input', function () { state.text = src.value; state.sel = null; state.sample = 'custom'; schedule(); });
+  src.addEventListener('input', function () { state.text = src.value; state.sel = null; state.sample = 'custom'; leaveEvent(); schedule(); });
   $('samples').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-sample]'); if (!b) return;
-    state.sel = null;
+    state.sel = null; leaveEvent();
     if (b.dataset.sample === 'custom') {
       // 직접 입력: 원문 칸을 비우고 바로 쓸 수 있게 커서를 넣어요.
       state.text = ''; state.sample = 'custom'; src.value = ''; schedule(); src.focus();
@@ -384,5 +502,5 @@ document.addEventListener('DOMContentLoaded', function () {
     el.addEventListener('input', function () { state[p[0]] = +el.value; $(p[1]).textContent = (+el.value).toFixed(2); schedule(); });
   });
   var probe = location.protocol.indexOf('http') === 0 ? fetch('/api/status').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null);
-  probe.then(function (st) { state.live = st && st.ok ? st : null; recompute(); });
+  probe.then(function (st) { state.live = st && st.ok ? st : null; recompute(); if (st && st.ok && st.live) startLive(); });
 });

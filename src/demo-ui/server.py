@@ -7,23 +7,41 @@
   (span-creddata-np-mmbert-base)과 Verifier(verifier-creddata-np-mmbert-small)를 켜요(DEMO_DEFAULTS).
   같은 이름의 환경 변수를 주면 그 값이 우선이고, --rules-only면 detector.json 기본값(규칙만)으로 돌아가요.
 - 응답에는 원문 값을 넣지 않고 위치(UTF-16 offset)만 넣어요. 화면이 이미 원문을 갖고 있으니까요.
+- 세션 연결(데모 전용, 기본 꺼짐): 환경 변수 PG_DEMO_TOKEN이 있을 때만 /api/live/* 가 생겨요. 시연 실행 스크립트
+  (start-demo)가 임의 토큰을 만들어 넘기고, 시연 세션의 훅(src/demo-ui/live-hook)이 프롬프트와 도구 출력 원문을
+  보내면 화면에 바로 띄워요. 원문은 메모리에 최근 50개만 두고 파일이나 로그에 쓰지 않아요. 합성 프로젝트
+  (sample-protected-project)에서만 쓰세요.
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
+import hmac
 import json
 import os
 import sys
+import threading
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import live  # noqa: E402
+
 MAX_BODY = 1024 * 1024
+# 너무 큰 본문은 여기까지만 읽어 버리고 413으로 답해요(읽지 않고 닫으면 보낸 쪽이 응답을 못 받아요).
+DRAIN_LIMIT = 16 * 1024 * 1024
+SCAN_TOOL = "mcp__pgdetector__scan_batch"
+# 화면이 이벤트의 검사 결과를 기다리는 최대 시간.
+LIVE_WAIT_SECONDS = 120.0
 ML_TYPES = {"ml-span", "ml-v9", "ml-qwen"}
 MODEL_REPO_URL = "https://media.githubusercontent.com/media/capstone-privai/promptguard-model/main"
 # 데모에서 쓰는 모델: ML 기반 detector는 ml_span-mmbert-base, Verifier는 mmbert-small.
@@ -37,6 +55,10 @@ DEMO_DEFAULTS = {
 DETECTOR = None
 CONFIG: dict[str, Any] = {}
 NORMALIZE = None
+# 세션 연결: 토큰이 있을 때만 생겨요(make_server).
+LIVE: live.LiveSession | None = None
+LIVE_TOKEN = ""
+LIVE_WORKER: threading.Thread | None = None
 
 
 def find_home(arg: str | None) -> Path:
@@ -144,6 +166,7 @@ def status() -> dict[str, Any]:
         "filters": desc.get("filters", []),
         "filter_settings": desc.get("filter_settings", {}),
         "modules": modules(),
+        "live": LIVE is not None,
     }
 
 
@@ -173,37 +196,37 @@ def raw_ballots(text: str) -> dict[str, list[dict[str, Any]]]:
         return dict(pool.map(run, DETECTOR.adapters))
 
 
-def type_name(value: str | None) -> str:
-    import re
-    return re.sub(r"[^A-Z0-9_]", "_", str(value or "CREDENTIAL").upper()) or "CREDENTIAL"
+type_name = live.type_name
 
 
-def mask(text: str, findings: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Native Mod의 redactText와 같은 규칙: 위에서부터 번호, 같은 값은 같은 placeholder."""
+def mask(text: str, findings: list[dict[str, Any]], ledger: live.Ledger | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """Native Mod의 redactText와 같은 규칙: 위에서부터 번호, 같은 값은 같은 placeholder.
+
+    ledger(세션 금고)를 주면 번호가 앞 이벤트에서 이어지고, 탐지기가 이번에 못 찾았어도 금고에 있는 값은
+    다시 가려요(remask: True인 줄). 안 주면 이 텍스트 안에서만 1번부터 세요.
+    """
     ordered = sorted(findings, key=lambda f: (f["start"], f["end"]))
     units = text.encode("utf-16-le")
     piece = lambda s, e: units[s * 2:e * 2].decode("utf-16-le")
-    counters: dict[str, int] = {}
-    by_value: dict[str, str] = {}
-    out_rows = []
-    for f in ordered:
-        raw = piece(f["start"], f["end"])
-        if raw not in by_value:
-            kind = type_name(f.get("type"))
-            counters[kind] = counters.get(kind, 0) + 1
-            by_value[raw] = f"[{kind}_{counters[kind]}]"
-        out_rows.append({"start": f["start"], "end": f["end"], "placeholder": by_value[raw]})
+    book = ledger if ledger is not None else live.Ledger()
+    out_rows = [{"start": f["start"], "end": f["end"], "placeholder": book.placeholder(piece(f["start"], f["end"]), f.get("type"))} for f in ordered]
+    if ledger is not None:
+        offs = utf16_table(text)
+        taken = [(bisect.bisect_left(offs, row["start"]), bisect.bisect_left(offs, row["end"])) for row in out_rows]
+        for start, end, placeholder in book.remask(text, taken):
+            out_rows.append({"start": offs[start], "end": offs[end], "placeholder": placeholder, "remask": True})
+        out_rows.sort(key=lambda row: (row["start"], row["end"]))
     masked = units
     for row in reversed(out_rows):
         masked = masked[:row["start"] * 2] + row["placeholder"].encode("utf-16-le") + masked[row["end"] * 2:]
     return masked.decode("utf-16-le"), out_rows
 
 
-def explain(text: str) -> dict[str, Any]:
+def explain(text: str, ledger: live.Ledger | None = None) -> dict[str, Any]:
     started = time.perf_counter()
     result = DETECTOR.scan(text, "demo")
     raw = raw_ballots(text)
-    masked, placeholders = mask(text, result.get("findings", [])) if result.get("ok") else (None, [])
+    masked, placeholders = mask(text, result.get("findings", []), ledger) if result.get("ok") else (None, [])
     guard = None
     if masked is not None:
         again = DETECTOR.scan(masked, "final-guard")
@@ -239,9 +262,99 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def read_body(self) -> bytes | None:
+        """본문을 읽어요. 길이가 없거나 MAX_BODY를 넘으면 None(넘친 본문은 읽어서 버려요)."""
+        try:
+            length = int(self.headers.get("content-length", "0"))
+        except ValueError:
+            return None
+        if length < 0:
+            return None
+        if length > MAX_BODY:
+            left = min(length, DRAIN_LIMIT)
+            while left > 0:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+            return None
+        return self.rfile.read(length)
+
+    def live_gate(self, token: bool) -> bool:
+        """세션 연결 API를 써도 되는 요청인지: 켜져 있고, 이 컴퓨터에서, 이 서버 주소로, (보내는 쪽은) 토큰과 함께."""
+        if LIVE is None:
+            self.send_json(404, {"ok": False, "error": "LIVE_OFF"})
+            return False
+        port = self.server.server_address[1]
+        error = None
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            error = (403, "NOT_LOCAL")
+        elif self.headers.get("host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            error = (403, "BAD_HOST")
+        elif self.headers.get("origin") is not None and self.headers.get("origin") not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            error = (403, "BAD_ORIGIN")
+        elif token and not hmac.compare_digest(self.headers.get("x-pg-demo-token", "").encode("utf-8"), LIVE_TOKEN.encode("utf-8")):
+            error = (401, "BAD_TOKEN")
+        if error:
+            self.send_json(error[0], {"ok": False, "error": error[1]})
+        return error is None
+
+    def live_get(self, parts) -> None:
+        if not self.live_gate(token=False):
+            return
+        query = parse_qs(parts.query)
+        try:
+            number = int(query.get("after" if parts.path == "/api/live/events" else "id", ["0"])[0])
+        except ValueError:
+            number = -1
+        if number < 0:
+            return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
+        if parts.path == "/api/live/events":
+            return self.send_json(200, LIVE.after(number))
+        state, event = LIVE.result(number, LIVE_WAIT_SECONDS)
+        if state == "missing":
+            return self.send_json(404, {"ok": False, "error": "NOT_FOUND"})
+        if state == "pending":
+            return self.send_json(504, {"ok": False, "error": "PENDING"})
+        head = {**event.head(), "title": LIVE.shown_title(event)}
+        return self.send_json(200, {**event.result, "event": head, "timing": {"scan_ms": event.scan_ms, "ready_ms": event.ready_ms}})
+
+    def live_post(self, path: str, body: bytes | None) -> None:
+        if not self.live_gate(token=True):
+            return
+        if body is None:
+            return self.send_json(413, {"ok": False, "error": "BODY_SIZE"})
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
+        if path == "/api/live/hook":
+            # Claude Code의 HTTP 훅 입력. Mod가 탐지기에 보내는 호출에서 사용자 프롬프트 원문만 남기고 나머지는 버려요.
+            LIVE.touch()
+            items = payload.get("tool_input", {}).get("items") if isinstance(payload.get("tool_input"), dict) else None
+            if payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") == SCAN_TOOL and isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and item.get("source") == "user_prompt" and isinstance(item.get("text"), str) and item["text"]:
+                        LIVE.add("prompt", None, "프롬프트", item["text"])
+            return self.send_json(200, {})
+        kind = payload.get("kind")
+        if kind == "session" and payload.get("state") in ("start", "end"):
+            LIVE.session(payload["state"], str(payload.get("detail") or ""))
+            return self.send_json(200, {"ok": True})
+        tool, title, text = payload.get("tool"), payload.get("title"), payload.get("text")
+        if kind not in ("prompt", "tool_result") or not isinstance(text, str) or not text or not (tool is None or isinstance(tool, str)) or not (title is None or isinstance(title, str)):
+            return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
+        shown = (title or tool or ("프롬프트" if kind == "prompt" else "도구 출력"))[:200]
+        return self.send_json(200, {"ok": True, "id": LIVE.add(kind, tool[:200] if tool else None, shown, text)})
+
     def do_GET(self):
         if self.path == "/api/status":
             return self.send_json(200, status())
+        parts = urlsplit(self.path)
+        if parts.path in ("/api/live/events", "/api/live/explain"):
+            return self.live_get(parts)
         if self.path.startswith("/api/"):
             return self.send_json(404, {"ok": False, "error": "NOT_FOUND"})
         if self.path.endswith(".py"):
@@ -249,19 +362,57 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        body = self.read_body()
+        if self.path in ("/api/live/event", "/api/live/hook"):
+            return self.live_post(self.path, body)
         if self.path != "/api/explain":
             return self.send_json(404, {"ok": False, "error": "NOT_FOUND"})
-        length = int(self.headers.get("content-length", "0"))
-        if length <= 0 or length > MAX_BODY:
+        if not body:
             return self.send_json(413, {"ok": False, "error": "BODY_SIZE"})
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = json.loads(body.decode("utf-8"))
             text = payload.get("text")
             if not isinstance(text, str):
                 return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
             return self.send_json(200, explain(text))
         except Exception as exc:
             return self.send_json(500, {"ok": False, "error": type(exc).__name__})
+
+
+def live_worker(session: live.LiveSession) -> None:
+    """이벤트를 받은 순서대로 하나씩 검사해요. 번호가 세션 순서를 따르게 하려고 한 스레드만 써요."""
+    while not session.closed:
+        item = session.take()
+        if item is None:
+            continue
+        event, ledger = item
+        started = time.perf_counter()
+        try:
+            result = explain(event.text, ledger)
+        except Exception as exc:  # 화면에는 오류 이름만 보내요
+            result = {"ok": False, "error": type(exc).__name__}
+        session.finish(event, result, round((time.perf_counter() - started) * 1000, 1))
+
+
+def make_server(port: int, token: str | None = None) -> ThreadingHTTPServer:
+    """127.0.0.1에만 여는 서버. token이 있을 때만 세션 연결(/api/live/*)을 켜요."""
+    global LIVE, LIVE_TOKEN, LIVE_WORKER
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    if token:
+        LIVE, LIVE_TOKEN = live.LiveSession(), token
+        LIVE_WORKER = threading.Thread(target=live_worker, args=(LIVE,), name="demo-live", daemon=True)
+        LIVE_WORKER.start()
+    return server
+
+
+def stop_live() -> None:
+    global LIVE, LIVE_TOKEN, LIVE_WORKER
+    if LIVE is not None:
+        LIVE.close()
+    if LIVE_WORKER is not None:
+        LIVE_WORKER.join(timeout=5)
+    LIVE, LIVE_TOKEN, LIVE_WORKER = None, "", None
 
 
 def main() -> None:
@@ -281,7 +432,8 @@ def main() -> None:
     print(f"candidate_policy={st['candidate_policy']}  verifier={'on' if st['verifier'] else 'off'}", flush=True)
     for m in st["modules"]:
         print(f"  {m['name']:<18} {m['status']:<9} {m['reason']}", flush=True)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server = make_server(args.port, token=os.environ.get("PG_DEMO_TOKEN") or None)
+    print("세션 연결: " + ("켜짐 (시연 세션의 프롬프트와 도구 출력을 받아요. 합성 프로젝트 전용)" if LIVE is not None else "꺼짐"), flush=True)
     url = f"http://127.0.0.1:{args.port}/"
     print(f"데모: {url}", flush=True)
     if not args.no_browser:
