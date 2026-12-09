@@ -20,6 +20,25 @@ def confidence_value(candidate: Any) -> str:
 # Rules whose value is base64 that CredSweeper reports without its trailing = padding.
 PADDED_RULES = {"BASE64 encoded PEM Private Key", "BASE64 Private Key"}
 
+
+def key_spans(line_data: Any, line: str, line_start: int) -> tuple[tuple[int, int], ...]:
+    """Where the key word of a keyword rule stands (code point spans in the text), for the placeholder_key filter.
+
+    CredSweeper gives the word (``key``: PASS, token) and the span of the text before the separator it took as the
+    variable, not the word's own position, so every place the word stands in inside that span is returned. Empty for
+    a rule without a key (URL Credentials, a pattern rule) or when the word is not found.
+    """
+    key = getattr(line_data, "key", None)
+    start, end = getattr(line_data, "variable_start", -1), getattr(line_data, "variable_end", -1)
+    if not isinstance(key, str) or not key or not isinstance(start, int) or not isinstance(end, int) or not (0 <= start < end <= len(line)):
+        return ()
+    spans, at = [], line.find(key, start, end)
+    while at >= 0:
+        spans.append((line_start + at, line_start + at + len(key)))
+        at = line.find(key, at + 1, end)
+    return tuple(spans)
+
+
 class CredSweeperAdapter(DetectorAdapter):
     version = CREDSWEEPER_VERSION
 
@@ -81,5 +100,6 @@ class CredSweeperAdapter(DetectorAdapter):
                 # only enforces value-oriented, classifiable candidate families.
                 if finding_type == "CREDENTIAL":
                     continue
-                findings.append(RawFinding(cp_start, cp_end, finding_type, str(candidate.rule_name), confidence_value(candidate)))
+                findings.append(RawFinding(cp_start, cp_end, finding_type, str(candidate.rule_name), confidence_value(candidate),
+                                           key_spans=key_spans(line_data, lines[line_index], starts[line_index])))
         return findings
