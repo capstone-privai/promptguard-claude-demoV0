@@ -158,12 +158,37 @@ STRUCTURE: list[tuple[str, Callable[[str], bool]]] = [
 ]
 
 
+# PromptGuard's own placeholder and nothing else: [TYPE_N] and the part marker [TYPE_N_PART] (register.mjs). Not
+# PASSWORD_1 without brackets, ${DB_PASSWORD}, {PASSWORD_1}, [password_1] or [PASSWORD].
+_OWN_PLACEHOLDER = re.compile(r"\[[A-Z][A-Z0-9_]*_\d+(?:_PART)?\]")
+
+
+def placeholder_key(finding: RawFinding, text: str) -> bool:
+    """The word a key/value rule read as the key stands only inside PromptGuard's own placeholders.
+
+    "user:[PASSWORD_1]@host:5440/orders": the keyword rule reads PASS as the key and 5440/orders as its value. The
+    value itself is ordinary, so no value filter can tell; the key is the reason. A finding without key positions, or
+    with the key word anywhere outside a placeholder ("password [PASSWORD_1]: x"), is kept.
+    """
+    if not finding.key_spans:
+        return False
+    line_start = text.rfind("\n", 0, finding.key_spans[0][0]) + 1
+    line_end = text.find("\n", finding.key_spans[-1][1])
+    line_end = len(text) if line_end < 0 else line_end
+    placeholders = [(line_start + match.start(), line_start + match.end()) for match in _OWN_PLACEHOLDER.finditer(text[line_start:line_end])]
+    return all(any(start < key_start and key_end < end for start, end in placeholders) for key_start, key_end in finding.key_spans)
+
+
 SETTINGS = ("PG_DETECTOR_FILTERS", "PG_DETECTOR_FILTER_DUMMY")
+# Reported only when on, so a worker with the option off answers exactly as one from before the option existed; the
+# supervisor reads a setting that is not reported as off.
+SETTINGS_WHEN_ON = ("PG_DETECTOR_PLACEHOLDER_KEY_FILTER",)
 
 
 def filter_settings() -> dict[str, str]:
-    """The two settings as on or off, for describe(): the supervisor compares the Mod's and the Guard's workers."""
-    return {name: "on" if settings.enabled(name) else "off" for name in SETTINGS}
+    """The settings as on or off, for describe(): the supervisor compares the Mod's and the Guard's workers."""
+    return {**{name: "on" if settings.enabled(name) else "off" for name in SETTINGS},
+            **{name: "on" for name in SETTINGS_WHEN_ON if settings.enabled(name)}}
 
 
 def high_confidence_rules(path: Path = RULES_FILE) -> set[tuple[str, str]]:
@@ -172,28 +197,35 @@ def high_confidence_rules(path: Path = RULES_FILE) -> set[tuple[str, str]]:
 
 
 class Filters:
-    """The filters PG_DETECTOR_FILTERS (default on) and PG_DETECTOR_FILTER_DUMMY (default off) turn on."""
+    """The filters PG_DETECTOR_FILTERS (default on), PG_DETECTOR_FILTER_DUMMY (default off) and
+    PG_DETECTOR_PLACEHOLDER_KEY_FILTER (default off) turn on."""
 
-    def __init__(self, structure: bool, dummy: bool, keep: set[tuple[str, str]]) -> None:
+    def __init__(self, structure: bool, dummy: bool, keep: set[tuple[str, str]], placeholder_key: bool = False) -> None:
         self.checks = (STRUCTURE if structure else []) + ([("dummy_value", dummy_value)] if dummy else [])
         self.keep = keep
+        self.placeholder_key = placeholder_key
 
     @classmethod
     def from_env(cls) -> "Filters | None":
         structure = settings.enabled("PG_DETECTOR_FILTERS")
         dummy = settings.enabled("PG_DETECTOR_FILTER_DUMMY")
-        if not (structure or dummy):
+        own_key = settings.enabled("PG_DETECTOR_PLACEHOLDER_KEY_FILTER")
+        if not (structure or dummy or own_key):
             return None
-        return cls(structure, dummy, high_confidence_rules())
+        return cls(structure, dummy, high_confidence_rules(), own_key)
 
     def describe(self) -> dict[str, object]:
-        return {"filters": [name for name, _ in self.checks]}
+        return {"filters": [name for name, _ in self.checks] + (["placeholder_key"] if self.placeholder_key else [])}
 
     def reason(self, adapter: str, finding: RawFinding, text: str) -> str | None:
         if (adapter, finding.rule_id) in self.keep or not (0 <= finding.start < finding.end <= len(text)):
             return None  # invalid offsets are left to accept(), which reports them
         value = _value(text[finding.start:finding.end])
-        return next((name for name, check in self.checks if check(value)), None)
+        name = next((name for name, check in self.checks if check(value)), None)
+        # After the value checks, so a text without a placeholder is counted exactly as before.
+        if name is None and self.placeholder_key and placeholder_key(finding, text):
+            return "placeholder_key"
+        return name
 
     def apply(self, adapter: str, findings: Sequence[RawFinding], text: str, counts: Counter) -> list[RawFinding]:
         kept = []

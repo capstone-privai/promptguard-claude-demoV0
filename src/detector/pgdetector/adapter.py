@@ -24,6 +24,9 @@ class RawFinding:
     family: str | None = None
     evidence: Mapping[str, str] = field(default_factory=dict)
     score: float | None = None
+    # For a key/value rule, every place the word it read as the key stands in (code point spans), when the adapter
+    # knows. Positions only; read by the placeholder_key filter and never reported.
+    key_spans: tuple[tuple[int, int], ...] = ()
 
 
 class AdapterUnavailable(RuntimeError):
