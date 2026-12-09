@@ -1,7 +1,9 @@
 // E2E for the demo's live session (src/demo-ui): `promptguard run` in sample-protected-project with the demo hooks
 // attached, the demo server beside it and a fake Anthropic API that plays the model and records what the model was
 // sent. For every event it compares the placeholders the demo screen shows with the ones the model saw.
-//   node tests/e2e/demo_live.mjs [--rules-only] [--no-hooks] [--via cmd|sh] [--port 8787] [--open-wait SECONDS] [--keep SECONDS]
+//   node tests/e2e/demo_live.mjs [--rules-only] [--no-hooks] [--no-key-filter] [--save-first-request] [--via cmd|sh] [--port 8787] [--open-wait SECONDS] [--keep SECONDS]
+// --save-first-request writes the first request the model server got to the output folder (git-ignored), to count its strings.
+// --no-key-filter turns PG_DETECTOR_PLACEHOLDER_KEY_FILTER off (the start scripts turn it on), to see the session without it.
 // --open-wait holds the session back so a browser can open the page first; --keep leaves the server up afterwards.
 // Needs Claude Code 2.1.291 (PG_CLAUDE_BINARY or `claude` on PATH). Synthetic values only; nothing here prints one.
 import { spawn } from 'node:child_process'
@@ -22,7 +24,7 @@ const MODEL = 'claude-sonnet-4-5-20250929'
 const PROMPT = 'DB 연결이 실패하는 원인을 찾아줘. .env, config/database.json, logs/app.log를 확인해줘'
 const FILES = [['toolu_env', '.env'], ['toolu_db', 'config/database.json'], ['toolu_log', 'logs/app.log']]
 const PLACEHOLDER = /\[[A-Z0-9_]+_\d+(?:_PART)?\]/g
-const ML = { PG_DETECTOR_ENABLE: 'ml-span', PG_ML_CHECKPOINT: 'models/span-creddata-np-mmbert-base', PG_DETECTOR_CANDIDATE_POLICY: 'verifier', PG_VERIFIER_BUNDLE: 'models/verifier-creddata-np-mmbert-small' }
+const ML = { PG_DETECTOR_ENABLE: 'ml-span', PG_ML_CHECKPOINT: 'models/span-traj-combined-v6-mmbert-base', PG_DETECTOR_CANDIDATE_POLICY: 'verifier', PG_VERIFIER_BUNDLE: 'models/verifier-traj-combined-v6-mmbert-small' }
 
 const args = process.argv.slice(2)
 const option = (name, fallback) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : fallback }
@@ -164,13 +166,15 @@ fs.mkdirSync(OUT, { recursive: true })
 const port = Number(option('--port', 0)) || await freePort()
 const demoUrl = `http://127.0.0.1:${port}`
 const token = crypto.randomBytes(24).toString('hex')
-const detectorEnv = RULES_ONLY ? {} : ML
+// The start scripts turn the placeholder-key filter on for the demo server and both session detectors; so does this.
+const KEY_FILTER = { PG_DETECTOR_PLACEHOLDER_KEY_FILTER: args.includes('--no-key-filter') ? 'off' : 'on' }
+const detectorEnv = { ...(RULES_ONLY ? {} : ML), ...KEY_FILTER }
 const base = { ...process.env }
 for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', ...Object.keys(ML)]) delete base[key]
 
 const started = Date.now()
 const demo = VIA ? null : spawn(PYTHON, [path.join(ROOT, 'src/demo-ui/server.py'), '--port', String(port), '--no-browser', ...(RULES_ONLY ? ['--rules-only'] : [])],
-  { cwd: ROOT, env: { ...base, ...detectorEnv, PG_DEMO_TOKEN: token, PYTHONIOENCODING: 'utf-8' }, stdio: 'ignore' })
+  { cwd: ROOT, env: { ...base, ...detectorEnv, PG_DEMO_TOKEN: token, PG_AUDIT_PATH: path.join(OUT, 'audit'), PYTHONIOENCODING: 'utf-8' }, stdio: 'ignore' })
 const provider = await startProvider()
 const watch = VIA ? watchScreen(demoUrl) : null
 const describe = status => `live=${status.live}, policy=${status.candidate_policy}, verifier=${status.verifier ? 'on' : 'off'}, modules=${status.modules.filter(m => m.status === 'active').map(m => m.name).join(',')}`
@@ -188,14 +192,16 @@ try {
   const sessionStart = Date.now()
   // Through the start script, the script itself sets the detector, the token and the hooks; this only picks the port.
   const result = await runLauncher({
-    ...base, ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1', PG_DEMO_WARMUP_REPORT: path.join(OUT, 'warmup.json') } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
+    ...base, ...KEY_FILTER, ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1', PG_DEMO_WARMUP_REPORT: path.join(OUT, 'warmup.json') } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
     PG_UPSTREAM_BASE_URL: provider.url, PG_RUNTIME_DIR: path.join(OUT, 'runtime'), PG_AUDIT_PATH: path.join(OUT, 'audit'),
     PG_GUARD_PORT: String(guardPort), PG_MOD_DETECTOR_PORT: String(modPort), PG_GUARD_DETECTOR_PORT: String(guardDetectorPort),
     CLAUDE_CONFIG_DIR: path.join(OUT, 'cfg'), ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
   }, OUT)
   const sessionSeconds = (Date.now() - sessionStart) / 1000
   if (watch) { await watch.poll(); watch.stop(); console.log(`start-demo.${VIA}: demo server ${watch.seen.status ? describe(watch.seen.status) : 'never answered'} (the time below includes starting it)`) }
-  const answer = (() => { try { return JSON.parse(result.stdout.slice(result.stdout.lastIndexOf('{"type"'))).result } catch { return null } })()
+  // --output-format json prints one object on the last line; its nested objects also start with {"type", so the
+  // whole line is parsed, not the text from the last such mark.
+  const answer = (() => { try { return JSON.parse(result.stdout.trim().split(/\r?\n/).filter(line => line.startsWith('{')).at(-1)).result } catch { return null } })()
   console.log(`session${NO_HOOKS ? ' (no demo hooks)' : ''}: exit ${result.code}, ${sessionSeconds.toFixed(1)} s, answer ${answer === 'Finished.' ? 'as planned' : 'not as planned'}`)
   // The Final Guard's own record of each request (raw-free): what it let through and what it stopped.
   const guardFile = path.join(OUT, 'audit', 'guard-audit.jsonl')
@@ -204,6 +210,10 @@ try {
   console.log(`final guard: ${guard.length} request(s), ${guardBlocks.length} blocked${guardBlocks.length ? ` (${guardBlocks.map(row => `${row.reason}: ${row.finding_types.join(',')}`).join('; ')})` : ''}; files the model got: ${Object.keys(modelView(provider.requests).tools).length} of ${FILES.length}`)
 
   console.log(`final guard scan per request: ${guard.map(row => `${Math.round(row.scan_latency_ms)} ms`).join(', ') || 'none'} (first request ${guard.length ? Math.round(guard[0].body_size / 1024) : 0} KB)`)
+  if (args.includes('--save-first-request')) {
+    const first = provider.requests.find(q => q.url.startsWith('/v1/messages') && !q.url.includes('count_tokens'))
+    if (first) { fs.writeFileSync(path.join(OUT, 'first-request.json'), first.raw); console.log(`first request saved: ${Math.round(Buffer.byteLength(first.raw) / 1024)} KB`) }
+  }
   const warmFile = path.join(OUT, 'warmup.json')
   if (fs.existsSync(warmFile)) console.log(`warm-up: ${JSON.parse(fs.readFileSync(warmFile, 'utf8')).map(row => `${row.name} ready after ${row.ready_ms} ms, scan ${row.scan_ms} ms, ${row.ok ? 'ok' : 'FAILED'}`).join('; ')}`)
   else if (VIA && !RULES_ONLY) console.log('warm-up: no report was written')
@@ -213,6 +223,9 @@ try {
   const model = modelView(provider.requests)
   const everything = provider.requests.map(q => q.raw).join('\n')
   const rows = []
+  // The screen's "실제 판정" per event (the server reads it from the audit file) against the audit rows themselves:
+  // in this session every event is followed by one request, so the n-th event belongs to the n-th row.
+  const screenGuards = listed.guards || {}
   for (const event of listed.events) {
     const explained = watch ? (watch.seen.explained.get(event.id) || {}) : await (await fetch(`${demoUrl}/api/live/explain?id=${event.id}`)).json()
     const shown = (explained.placeholders || []).map(row => row.placeholder)
@@ -223,11 +236,14 @@ try {
     const leaked = (explained.placeholders || []).filter(row => everything.includes(event.text.slice(row.start, row.end))).length
     const screenBlocked = explained.ok === true && (!explained.scan.ok || !explained.final_guard?.ok || explained.final_guard.remaining > 0)
     const blocked = sent !== undefined && sent !== null && sent.includes('PROMPTGUARD_BLOCKED')
+    const guardReal = guard[rows.length]?.decision ?? null
+    const guardScreen = screenGuards[event.id]?.decision ?? null
     rows.push({ id: event.id, kind: event.kind, title: event.title, chars: event.text.length, shown, seen, same: seen !== null && JSON.stringify(shown) === JSON.stringify(seen),
-      remasked: (explained.placeholders || []).filter(row => row.remask).length, screen_blocked: screenBlocked, leaked, blocked, scan_ms: explained.timing?.scan_ms ?? null, ready_ms: explained.timing?.ready_ms ?? null, ok: explained.ok === true && explained.scan?.ok === true })
+      remasked: (explained.placeholders || []).filter(row => row.remask).length, screen_blocked: screenBlocked, guard_real: guardReal, guard_screen: guardScreen, leaked, blocked, scan_ms: explained.timing?.scan_ms ?? null, ready_ms: explained.timing?.ready_ms ?? null, ok: explained.ok === true && explained.scan?.ok === true })
   }
   for (const row of rows) {
     console.log(`#${row.id} ${row.kind} ${row.title} (${row.chars} chars): ${row.seen === null ? 'NOT SENT TO THE MODEL' : row.same ? 'SAME' : 'DIFFERENT'}; scan ${row.scan_ms} ms, ready ${row.ready_ms} ms after arrival${row.remasked ? `, ${row.remasked} from the vault` : ''}${row.leaked ? `, ${row.leaked} VALUE(S) REACHED THE MODEL` : ''}${row.blocked ? ', BLOCKED for the model' : ''}${row.screen_blocked ? ', the screen says the Final Guard stops it' : ''}`)
+    console.log(`   final guard: the screen says ${row.guard_screen || 'no request yet'}, the audit row says ${row.guard_real || 'no request'}; this text scanned again alone: ${row.screen_blocked ? 'block' : 'allow'}`)
     console.log(`   screen: ${row.shown.join(' ') || '(none)'}`)
     console.log(`   model : ${row.seen === null ? '(the request with this result never reached the model)' : row.seen.join(' ') || '(none)'}`)
   }
@@ -240,6 +256,7 @@ try {
     'events are in session order': rows.map(r => r.title).join('|') === ['프롬프트', ...FILES.map(([, name]) => `Read(${name})`)].slice(0, rows.length).join('|'),
     'every event was scanned': rows.every(r => r.ok),
     [`the screen shows the placeholders the model saw, event by event (${reached.filter(r => r.same).length} of ${reached.length})`]: reached.length > 0 && reached.every(r => r.same),
+    [`the screen's real Final Guard verdict equals the audit row for every event (${rows.filter(r => r.guard_screen === r.guard_real).length} of ${rows.length})`]: listed.guard_audit === true && rows.every(r => r.guard_screen === r.guard_real),
     'the model saw placeholders and none of the masked values': rows.some(r => r.shown.length) && rows.every(r => r.leaked === 0 && !r.blocked),
     // start-demo.sh without a window stops its server with the session, so the end may be missing from the last look.
     'the session connected and ended': listed.epoch >= 1 && (listed.connected === false || VIA === 'sh'),
