@@ -25,6 +25,8 @@ var SAMPLES=[
 {label:'키가 섞인 설정',text:'.env 이렇게 넣었는데 호출이 401이 나요.\nOPENAI_API_KEY=sk-proj-a8F3kL9mQ2xZ7vB1nR4tY6wE0pU5\nGITHUB_TOKEN=ghp_Q7m2Kx9LpR4tV8wZ1nB6yC3dF5hJ0sA2eG4i\nAWS_ACCESS_KEY_ID=AKIAQ3EGUZ7TMV2KXW4N\ncurl -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTQyIn0.N7d2kq9Zp3xWv8LmT1rY6sB4hC0fG5jA" https://api.internal.example/v1/me'},
 {label:'거르기 · Verifier',text:'README 예시랑 스테이징 설정이 섞여 있어.\nDB_PASSWORD=changeme\nAPI_KEY=your-api-key-here\nSMTP_PASSWORD=${SMTP_PASSWORD}\nCACHE_SECRET=0000000000000000\nMYSQL_PWD=orders2024\nSTAGING_DB_PASSWORD=hU7$kq2Wz9Lm'},
 {label:'셸 명령',text:'DB 접속이 안 돼. 이렇게 했어.\nmysql -h db.internal -u orders_app -pS3cr3tPass! orders\nPGPASSWORD=Vn4!kq8Zr2Lx psql -h db.internal -U app\ncurl -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTQyIn0.N7d2kq9Zp3xWv8LmT1rY6sB4hC0fG5jA" https://api.internal.example/v1/me'},
+// 규칙 모듈은 못 잡고 ML만 잡는 글이에요: KEY=값 모양이 없고 값이 문장이나 명령 안에 있어요. 규칙만 모드에서는 0개가 잡혀요.
+{label:'문장 속 비밀번호',text:'운영 DB 비밀번호는 Tq8#vLm2Zx4p 로 바뀌었어요. 배포 전에 확인해 주세요.\norders_admin 계정, 암호 Wd5!nRk9Gy3s (다음 주에 바꿀 예정)\n\nsshpass Hb7@cJf6Uq1e ssh deploy@demo-db.internal'},
 {label:'긴 로그 (2,000자+)',text:longSample()}];
 
 function isCue(line){var w=line.replace(/([a-z0-9])([A-Z])/g,'$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
