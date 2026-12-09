@@ -393,7 +393,8 @@ class RuntimeSupervisor {
     })
   }
 
-  // Both detector workers must run the same PG_DETECTOR_FILTERS / PG_DETECTOR_FILTER_DUMMY. A difference is named
+  // Both detector workers must run the same PG_DETECTOR_FILTERS / PG_DETECTOR_FILTER_DUMMY /
+  // PG_DETECTOR_PLACEHOLDER_KEY_FILTER. A difference is named
   // (no values) at startup and handed to the Final Guard, whose blocks then say "필터 설정 불일치".
   // The model settings too (PG_ML_CHECKPOINT, PG_VERIFIER_BUNDLE, PG_DETECTOR_CANDIDATE_POLICY): names only, the
   // workers report digests and the warning carries neither them nor a path.

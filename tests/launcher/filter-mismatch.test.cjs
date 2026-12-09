@@ -41,6 +41,19 @@ test('the supervisor warns with names only and hands the names to the Final Guar
   }
 })
 
+test('the placeholder key filter is compared too', () => {
+  const keyOn = { filter_settings: { PG_DETECTOR_FILTERS: 'on', PG_DETECTOR_FILTER_DUMMY: 'off', PG_DETECTOR_PLACEHOLDER_KEY_FILTER: 'on' } }
+  const keyOff = { filter_settings: { PG_DETECTOR_FILTERS: 'on', PG_DETECTOR_FILTER_DUMMY: 'off', PG_DETECTOR_PLACEHOLDER_KEY_FILTER: 'off' } }
+  assert.deepEqual(filterSettingsMismatch(keyOn, keyOn), [])
+  assert.deepEqual(filterSettingsMismatch(keyOn, keyOff), ['PG_DETECTOR_PLACEHOLDER_KEY_FILTER'])
+  // A worker from before the setting existed does not report it: that counts as off.
+  assert.deepEqual(filterSettingsMismatch(on, keyOff), [])
+  assert.deepEqual(filterSettingsMismatch(on, keyOn), ['PG_DETECTOR_PLACEHOLDER_KEY_FILTER'])
+  const { loadConfig } = require('../../src/guard/lib.cjs')
+  const env = { PG_UPSTREAM_BASE_URL: 'http://127.0.0.1:1', PG_GUARD_DETECTOR_URL: 'http://127.0.0.1:2', PG_DETECTOR_FILTER_MISMATCH: 'PG_DETECTOR_PLACEHOLDER_KEY_FILTER' }
+  assert.deepEqual([...loadConfig(env).filterMismatch], ['PG_DETECTOR_PLACEHOLDER_KEY_FILTER'])
+})
+
 test('a worker that does not report settings counts as off', () => {
   assert.deepEqual(filterSettingsMismatch({}, off), [])
   assert.deepEqual(filterSettingsMismatch({}, on), ['PG_DETECTOR_FILTERS'])

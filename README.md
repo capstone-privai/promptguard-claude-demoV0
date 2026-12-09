@@ -165,6 +165,7 @@ Mod와 Guard의 탐지기 worker는 같은 `pgdetector`(`src/detector/pgdetector
 |---|---|---|---|---|---|
 | `PG_DETECTOR_FILTERS` | `on` | `off` | 탐지기가 합집합 전에 구조상 비밀일 수 없는 후보를 거릅니다(HTML 조각, 코드 호출·색인, CSS 값, 템플릿). `secret-assignment`는 참조·호출·코드·템플릿 값을 내지 않습니다. 고신뢰 규칙(`src/detector/high-confidence-rules.json`)은 거르지 않습니다. Mod와 Guard의 설정이 다르면 Guard의 차단 메시지가 알려 줍니다 | 실제 트래픽 오탐 약 −30%, 새로 놓친 정답 0 | #23 |
 | `PG_DETECTOR_FILTER_DUMMY` | `off` | `off` | `on`이면 예시·더미 값(`<password>`, `your_*_here`, `xxx`, `***`, `placeholder` 등)을 따로 거릅니다. `changeme` 같은 약한 기본값은 거르지 않습니다 | 효과가 측정 오차 수준이라 그대로 | #23 |
+| `PG_DETECTOR_PLACEHOLDER_KEY_FILTER` | `off` | `off` | `on`이면 CredSweeper 탐지 중 키가 PromptGuard 자리표시자(`[PASSWORD_1]`, `[PASSWORD_1_PART]`) 안에 있는 것을 거릅니다. 이미 가린 접속 주소(`user:[PASSWORD_1]@host:5440/orders`)의 포트와 경로를 다시 잡는 오탐을 없앱니다. 자리표시자가 없는 글의 결과는 바뀌지 않습니다 | 시연에서만 켭니다. 측정 전이라 기본은 꺼짐 | [탐지기 거르기](docs/DETECTOR_FILTERS.md) |
 | `PG_REMASK` | `on` | `on` | 복원했던 값이 다시 나오면 전체·부분 재마스킹으로 가립니다. **`off`는 측정용입니다.** 끄면 탐지기가 잡지 못한 재등장은 원래 값 그대로 나갑니다. 복원은 그대로 됩니다 | 측정용 스위치(지표 1의 8번, 지표 2의 promptguard 조건) | 이 PR |
 | `PG_REMASK_SHORT` | `boundary` | `substring` | 8자 미만 값은 앞뒤에 `[A-Za-z0-9_]`가 붙지 않은 곳에서만 다시 가립니다 | 재마스킹 오탐 −91%, 새로 놓친 정답 0 | #24 |
 | `PG_SHELL_POSITIONAL_MIN` | `4` | `1` | shell-aware가 함수 이름 단서로 잡는 위치 인자 중 4자 미만은 내지 않습니다 | 위와 같은 묶음 | #24 |

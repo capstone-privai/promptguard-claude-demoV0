@@ -14,6 +14,7 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8')
 const DETECTOR = {
   PG_DETECTOR_FILTERS: 'on',
   PG_DETECTOR_FILTER_DUMMY: 'off',
+  PG_DETECTOR_PLACEHOLDER_KEY_FILTER: 'off',
   PG_RULE_HEX_KEY: 'on',
   PG_SHELL_POSITIONAL_MIN: '4',
   PG_PLACEHOLDER_PUBLIC_PREFIX: 'off',

@@ -53,6 +53,32 @@
 - **흔한 비밀번호와 약한 기본 비밀번호:** `password123`, `admin123`, `letmein2026`, 그리고 `changeme`, `change_me`, `change-me`, `changeit`, `dummy`는 `dummy_value`도 거르지 않는다. 라벨 가이드 결정 3에 따라 약한 기본 비밀번호는 가려야 하는 값이다.
 - **판정 방법:** 탐지기 묶음의 거르기는 값 앞뒤의 따옴표와 공백을 뗀 문자열로 판정한다. 길이는 어디에서도 기준이 아니다.
 
+## 자리표시자를 키로 읽은 탐지 (`PG_DETECTOR_PLACEHOLDER_KEY_FILTER`, 기본 `off`)
+
+이미 가린 글을 다시 검사하면 CredSweeper의 키워드 규칙(`Password` 등)이 자리표시자 이름 속의 `PASSWORD`를 키로, 그 뒤의 `:`를 대입 기호로, 그 다음 글을 값으로 읽는다. 그래서 가린 접속 주소 `postgresql://demo_reader:[PASSWORD_1]@demo-db.internal:5440/orders`에서 `5440/orders`가 PASSWORD로 다시 잡힌다. Mod가 도구 출력을 가린 직후에는 Final Guard가 이 구간을 보고 요청을 막고, 가린 글이 Mod의 입력으로 다시 들어오면 Mod가 포트 자리를 한 번 더 가린다.
+
+값(`5440/orders`)은 평범해서 값의 모양을 보는 위 거르기로는 가릴 수 없다. 원인은 키다. `on`이면 CredSweeper 어댑터가 넘긴 키 낱말의 위치를 보고, **키 낱말이 서 있는 자리가 모두 PromptGuard 자리표시자 안**인 탐지를 버린다(집계 이름 `placeholder_key`).
+
+- **자리표시자로 치는 것:** `[종류_번호]`와 부분 재마스킹 표시 `[종류_번호_PART]`뿐이다(`\[[A-Z][A-Z0-9_]*_\d+(_PART)?\]`). 대괄호 없는 `PASSWORD_1`, `${DB_PASSWORD}`, `{PASSWORD_1}`, `[password_1]`, `[PASSWORD]`는 대상이 아니어서 옵션을 켜도 결과가 그대로다.
+- **바뀌는 범위:** 자리표시자가 들어 있는 글의 CredSweeper 탐지뿐이다. 키 위치를 넘기는 어댑터가 CredSweeper뿐이고, 키 낱말이 자리표시자 밖에도 있으면(`password [PASSWORD_1]: 값`) 버리지 않는다. 자리표시자가 없는 글은 어댑터별 탐지까지 옵션 켬/끔이 같다(테스트로 고정).
+- **순서:** 다른 거르기와 같은 자리(합집합과 투표 전)에서 버리므로, 버린 후보는 검증기로 가지 않는다. 고신뢰 규칙은 여기서도 거르지 않는다.
+- **감수한 손해 (2026-12-09 결정):** `[PASSWORD_1]: <비밀>`처럼 자리표시자를 키 삼아 바로 뒤에 진짜 비밀이 오는 줄에서는 CredSweeper의 표를 잃는다. 규칙 탐지기만 쓸 때는 그 값을 잡는 탐지기가 CredSweeper뿐이라 값이 잡히지 않는다. 가린 주소 옆에 따로 있는 비밀(다른 줄, 둘째 주소, 자기 키가 있는 값)은 그대로 잡는다.
+- **두 프로세스:** Mod용과 Final Guard용 worker가 같은 값을 받아야 한다. 켠 worker는 `filter_settings`에 이 이름을 `on`으로 알리고(끈 worker의 답은 옵션이 생기기 전과 같다), 한쪽만 켜져 있으면 런처가 다른 거르기 설정과 똑같이 경고한다.
+
+0단계에서 확인한 모양(규칙 탐지기만, 옵션 끔 → 켬):
+
+| 모양 | 끔 | 켬 |
+|---|---|---|
+| 포트 + 경로, 포트만, 포트 + 쿼리, 포트 + 한 글자 경로, 포트 + `/` | `5440…` 구간 1건 | 0건 |
+| postgres, mysql, redis, rediss, mongodb, amqp, https, http, ftp (포트 있음), 사용자 없는 redis | 1건 | 0건 |
+| `.env` 줄, 따옴표, JSON 값, YAML, 문장 안, 로그 줄, Read 도구의 줄 번호가 붙은 파일 | 1건 | 0건 |
+| `[PASSWORD_12]`, `[DB_PASSWORD_1]`, `[PASSWORD_1_PART]`, IPv6 호스트 | 1건 | 0건 |
+| 주소가 아닌 글: `[PASSWORD_1]: rotated …`, `… with [PASSWORD_1]: attempt=3`, `user:[PASSWORD_1]@host:5440` | 1건 | 0건 |
+| 경로만, 포트·경로 없음, 포트 + 긴 경로, 포트 없는 https, 다른 종류(`[TOKEN_1]` 등) | 0건 | 0건 |
+| 우리 형식이 아닌 것: `PASSWORD_1`, `${DB_PASSWORD}`, `{PASSWORD_1}`, `(PASSWORD_1)`, `[password_1]`, `[PASSWORD]` | 그대로 | 그대로 |
+
+테스트: `tests/detector/test_placeholder_key_filter.py`.
+
 ## 거르기와 별개인 탐지 범위 확대: 조회 호출의 기본값
 
 `secret-assignment`는 비밀 이름의 키에 아래 조회 호출이 오면, 따옴표 기본값을 비밀 후보로 낸다. 거르기를 켜든 끄든 같다.

@@ -16,6 +16,8 @@ import os
 DEFAULTS = {
     "PG_DETECTOR_FILTERS": "on",
     "PG_DETECTOR_FILTER_DUMMY": "off",
+    # Drops a CredSweeper finding whose key is PromptGuard's own placeholder (filters.py: placeholder_key).
+    "PG_DETECTOR_PLACEHOLDER_KEY_FILTER": "off",
     "PG_RULE_HEX_KEY": "on",
     "PG_SHELL_POSITIONAL_MIN": "4",
     "PG_PLACEHOLDER_PUBLIC_PREFIX": "off",
