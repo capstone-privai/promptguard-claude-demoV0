@@ -4,6 +4,7 @@
 #
 #   ./start-demo.sh                ML 기반 detector + Verifier
 #   ./start-demo.sh --rules-only   규칙 모듈만 (모델 없이)
+#   그 뒤에 적은 인자는 Claude Code로 그대로 넘겨요. 예: ./start-demo.sh --rules-only --model sonnet
 #
 # 합성 프로젝트(sample-protected-project) 전용이에요. 가리기 전 원문을 화면에 띄우는 기능이라
 # 실제 프로젝트나 실제 비밀값이 있는 폴더에서는 쓰지 마세요. 이 스크립트로 띄울 때만 켜져요.
@@ -12,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 MODE=""
-[ "${1:-}" = "--rules-only" ] && MODE="--rules-only"
+if [ "${1:-}" = "--rules-only" ]; then MODE="--rules-only"; shift; fi
 
 # ===== 설정: 탐지기와 포트는 여기 한곳에서 정해요. 데모 서버와 세션이 같은 값을 써요. =====
 # 같은 이름의 환경 변수를 미리 주면 그 값이 우선이에요. --rules-only면 모델 설정을 모두 비워요.
@@ -30,6 +31,9 @@ if [ -n "${PG_GITLEAKS_BIN:-}" ]; then export PG_GITLEAKS_BIN; fi
 export PG_DEMO_PORT="${PG_DEMO_PORT:-8787}"
 # 새 창을 열 수 없는 환경이면 PG_DEMO_NO_WINDOW=1 로 서버를 이 터미널 뒤에서 띄워요(서버 출력은 버려요).
 NO_WINDOW="${PG_DEMO_NO_WINDOW:-}"
+# PG_DEMO_NO_BROWSER=1 이면 데모 화면을 브라우저로 자동으로 열지 않아요.
+SERVER_ARGS="$MODE"
+if [ -n "${PG_DEMO_NO_BROWSER:-}" ]; then SERVER_ARGS="$SERVER_ARGS --no-browser"; fi
 # ===== 설정 끝 =====
 
 PY="${PYTHON:-}"
@@ -62,14 +66,14 @@ write_launch() {
       for name in PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE PG_GITLEAKS_BIN PG_DEMO_TOKEN; do
         if [ -n "${!name:-}" ]; then printf 'export %s=%q\n' "$name" "${!name}"; else printf 'unset %s\n' "$name"; fi
       done
-      printf 'cd %q && exec %q src/demo-ui/server.py --port %q %s\n' "$ROOT" "$PY" "$PG_DEMO_PORT" "$MODE"
+      printf 'cd %q && exec %q src/demo-ui/server.py --port %q %s\n' "$ROOT" "$PY" "$PG_DEMO_PORT" "$SERVER_ARGS"
     } > "$LAUNCH" )
   chmod 700 "$LAUNCH"
 }
 
 echo "[1/2] 데모 서버를 띄워요: $PG_DEMO_URL"
 if [ -n "$NO_WINDOW" ]; then
-  "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $MODE >/dev/null 2>&1 &
+  "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $SERVER_ARGS >/dev/null 2>&1 &
   SERVER_PID=$!
 elif [ "$(uname)" = "Darwin" ]; then
   write_launch
@@ -82,7 +86,7 @@ elif command -v xterm >/dev/null 2>&1; then
   write_launch; xterm -e bash "$LAUNCH" &
 else
   echo "새 창을 열 터미널을 찾지 못해서 서버를 이 터미널 뒤에서 띄워요." >&2
-  "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $MODE >/dev/null 2>&1 &
+  "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $SERVER_ARGS >/dev/null 2>&1 &
   SERVER_PID=$!
 fi
 if ! node "$ROOT/src/demo-ui/live-hook/settings.cjs" --wait "$PG_DEMO_URL" 240; then
@@ -92,4 +96,4 @@ fi
 
 echo "[2/2] 합성 프로젝트에서 PromptGuard 세션을 시작해요: sample-protected-project"
 cd "$ROOT/sample-protected-project"
-node "$ROOT/src/launcher/cli.cjs" run -- --settings "$HOOKS"
+node "$ROOT/src/launcher/cli.cjs" run -- --settings "$HOOKS" "$@"

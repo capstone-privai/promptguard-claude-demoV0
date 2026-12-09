@@ -13,6 +13,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PYTHON = process.env.PROMPTGUARD_PYTHON || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const OUT = path.join(ROOT, '.runtime', 'e2e-gaps')
 const MODEL = 'claude-sonnet-4-5-20250929'
+// Extra Claude Code arguments for every run, as a JSON array: lets the same cases run with something attached to the
+// session, such as the demo's hooks (--settings FILE, see tests/e2e/demo_live.mjs and docs/DEMO_LIVE_SESSION.md).
+const EXTRA_ARGS = JSON.parse(process.env.PG_E2E_CLAUDE_ARGS || '[]')
 const TOKEN = 'SYNTHgapTok_7xQ9mK2pR5vN8cL4wZ' // in a 36,000-character file
 const APPENDED = 'SYNTHappendKey_4qM8vK2pR7xN5sL9' // in --append-system-prompt
 const PASSWORD = 'Synth.Pa$s_92qDemo' // regex and shell characters on purpose
@@ -127,7 +130,7 @@ async function claude(name, { prompt = 'Do the task', args = [], env = {}, plan,
   const base = { ...process.env }
   for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']) delete base[key]
   const result = await run('claude', ['-p', prompt, '--plugin-dir', path.join(ROOT, 'src/native-mod'), '--mcp-config', mcpConfig,
-    '--allowedTools', 'Read', 'Bash', 'Grep', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL, ...args], {
+    '--allowedTools', 'Read', 'Bash', 'Grep', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL, ...args, ...EXTRA_ARGS], {
     cwd: ws,
     env: {
       ...base, CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'), ANTHROPIC_BASE_URL: front ? front.url : provider.url, ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy',

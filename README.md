@@ -548,3 +548,12 @@ start-demo-ui.cmd      # Windows
 ```
 
 `http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-creddata-np-mmbert-base`)과 Verifier(`verifier-creddata-np-mmbert-small`)를 켜므로, 설치(`install.*`)와 함께 옆 폴더의 promptguard-model 모델 파일이 필요해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
+
+### 세션 연결 (시연 전용)
+
+```bash
+./start-demo.sh        # macOS / Linux
+start-demo.cmd         # Windows
+```
+
+데모 화면과 `promptguard run` 세션을 같은 탐지기 설정으로 함께 띄워요. 세션에서 프롬프트를 보내거나 도구가 실행되면 가리기 전 원문이 화면에 자동으로 뜨고 바로 검사돼요(`--rules-only`를 주면 둘 다 규칙 모듈만). **합성 프로젝트(`sample-protected-project`) 전용이에요.** 원문을 화면에 띄우는 기능이라 실제 프로젝트에서는 쓰지 마세요. 기본은 꺼져 있고 이 스크립트로 띄울 때만 켜져요. [동작 방식과 확인 결과](docs/DEMO_LIVE_SESSION.md)

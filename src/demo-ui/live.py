@@ -116,11 +116,23 @@ class LiveSession:
             # /clear와 압축은 같은 프로세스라 Mod의 금고가 그대로예요. 새로 띄운 세션만 번호를 1부터 다시 세요.
             if detail in ("clear", "compact"):
                 return
-            if self.events or self.ledger.by_value:
+            if self.events or self.pending or self.ledger.by_value:
                 self.epoch += 1
                 self.events.clear()
                 self.pending.clear()
                 self.ledger = Ledger()
+            self.changed.notify_all()
+
+    def feed(self, text: str) -> None:
+        """화면에 띄우지 않는 글(CLAUDE.md, 자동 컨텍스트, 대화 기록, 도구 결과의 조각)을 검사 줄에만 넣어요.
+
+        실제 세션에서는 Mod가 이런 글에서 가린 값이 번호를 먼저 가져가요. 그래서 같은 순서로 검사해 금고에만
+        반영하고, 글은 검사 뒤 바로 버려요(이벤트 목록에 들어가지 않아요)."""
+        with self.changed:
+            now = time.time()
+            self.connected = True
+            self.last_seen = now
+            self.pending.append(Event(0, "context", None, "", text, now))
             self.changed.notify_all()
 
     def add(self, kind: str, tool: str | None, title: str, text: str) -> int:

@@ -238,6 +238,19 @@ class LiveHook(LiveCase):
         self.assertEqual(body["connected"], True)
         self.assertEqual(self.shown(body["events"][0]["id"]), ["[PASSWORD_1]"])
 
+    def test_values_the_session_masked_outside_the_events_take_their_numbers_first(self):
+        # The Mod also masks CLAUDE.md, context and history. They are not events, but their values get the first
+        # numbers in the real session, so the screen has to count them too.
+        self.hook([{"id": 0, "source": "claude_md", "text": f"PROJECT_PASSWORD={PW_C}"}])
+        self.hook([{"id": 0, "source": "user_prompt", "text": f"DB_PASSWORD={PW_A}, not {PW_C}"}])
+        self.hook([{"id": 0, "source": "read_result", "text": "text"}, {"id": 1, "source": "read_result", "text": f"A={TOK_B}"}])
+        read = self.post_event(text=f"A={TOK_B}\nB={PW_C}")[1]["id"]
+        body = self.request("GET", "/api/live/events?after=0")[1]
+        self.assertEqual([(e["kind"], e["title"]) for e in body["events"]], [("prompt", "프롬프트"), ("tool_result", "Read(.env)")])
+        self.assertEqual(self.shown(body["events"][0]["id"]), ["[PASSWORD_2]", "[PASSWORD_1]"])
+        self.assertEqual(self.shown(read), ["[TOKEN_1]", "[PASSWORD_1]"])
+        self.assertNotIn(PW_C, json.dumps([{k: v for k, v in e.items() if k != "text"} for e in body["events"]]))
+
     def test_a_prompt_scanned_twice_in_a_row_is_one_event(self):
         for _ in range(2):
             self.hook([{"id": 0, "source": "user_prompt", "text": "same prompt"}])

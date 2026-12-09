@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
 import hmac
 import json
 import os
@@ -24,6 +25,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,8 +39,14 @@ if str(HERE) not in sys.path:
 import live  # noqa: E402
 
 MAX_BODY = 1024 * 1024
+# Mod의 탐지기 호출을 그대로 받는 /api/live/hook만 런처의 본문 한도(8MB)까지 받아요. 그 안의 글은 화면에 띄우지 않고
+# 번호를 맞추는 데만 쓰고 버려요.
+MAX_HOOK_BODY = 8 * 1024 * 1024
 # 너무 큰 본문은 여기까지만 읽어 버리고 413으로 답해요(읽지 않고 닫으면 보낸 쪽이 응답을 못 받아요).
 DRAIN_LIMIT = 16 * 1024 * 1024
+# 세션에서 같은 글이 여러 번 검사돼요(매 턴의 컨텍스트, 도구 결과의 조각과 그 이벤트). 탐지 결과를 글의 해시로
+# 기억해 두 번째부터는 다시 돌리지 않아요. 글과 값은 들어 있지 않고 위치와 종류만 있어요.
+SCAN_CACHE_SIZE = 512
 SCAN_TOOL = "mcp__pgdetector__scan_batch"
 # 화면이 이벤트의 검사 결과를 기다리는 최대 시간.
 LIVE_WAIT_SECONDS = 120.0
@@ -222,9 +230,40 @@ def mask(text: str, findings: list[dict[str, Any]], ledger: live.Ledger | None =
     return masked.decode("utf-16-le"), out_rows
 
 
+SCAN_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+SCAN_CACHE_LOCK = threading.Lock()
+
+
+def scan_session(text: str) -> dict[str, Any]:
+    """세션에서 온 글의 탐지 결과. 같은 글은 한 번만 검사해요(SCAN_CACHE)."""
+    key = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    with SCAN_CACHE_LOCK:
+        if key in SCAN_CACHE:
+            SCAN_CACHE.move_to_end(key)
+            return SCAN_CACHE[key]
+    result = DETECTOR.scan(text, "demo")
+    if result.get("ok"):
+        with SCAN_CACHE_LOCK:
+            SCAN_CACHE[key] = result
+            while len(SCAN_CACHE) > SCAN_CACHE_SIZE:
+                SCAN_CACHE.popitem(last=False)
+    return result
+
+
+def feed_ledger(text: str, ledger: live.Ledger) -> None:
+    """화면에 띄우지 않는 글에서 탐지된 값에 세션 번호만 매겨요. Mod와 같은 순서(위에서 아래)로요."""
+    result = scan_session(text)
+    if not result.get("ok"):
+        return
+    units = text.encode("utf-16-le")
+    for finding in sorted(result.get("findings", []), key=lambda f: (f["start"], f["end"])):
+        ledger.placeholder(units[finding["start"] * 2:finding["end"] * 2].decode("utf-16-le"), finding.get("type"))
+
+
 def explain(text: str, ledger: live.Ledger | None = None) -> dict[str, Any]:
     started = time.perf_counter()
-    result = DETECTOR.scan(text, "demo")
+    # 세션 이벤트는 결과를 기억해 둔 검사를 쓰고(값은 같아요), 화면에 직접 넣은 글은 전처럼 매번 검사해요.
+    result = dict(scan_session(text)) if ledger is not None else DETECTOR.scan(text, "demo")
     raw = raw_ballots(text)
     masked, placeholders = mask(text, result.get("findings", []), ledger) if result.get("ok") else (None, [])
     guard = None
@@ -262,15 +301,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def read_body(self) -> bytes | None:
-        """본문을 읽어요. 길이가 없거나 MAX_BODY를 넘으면 None(넘친 본문은 읽어서 버려요)."""
+    def read_body(self, limit: int = MAX_BODY) -> bytes | None:
+        """본문을 읽어요. 길이가 없거나 limit를 넘으면 None(넘친 본문은 읽어서 버려요)."""
         try:
             length = int(self.headers.get("content-length", "0"))
         except ValueError:
             return None
         if length < 0:
             return None
-        if length > MAX_BODY:
+        if length > limit:
             left = min(length, DRAIN_LIMIT)
             while left > 0:
                 chunk = self.rfile.read(min(left, 65536))
@@ -331,13 +370,18 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(payload, dict):
             return self.send_json(400, {"ok": False, "error": "INVALID_INPUT"})
         if path == "/api/live/hook":
-            # Claude Code의 HTTP 훅 입력. Mod가 탐지기에 보내는 호출에서 사용자 프롬프트 원문만 남기고 나머지는 버려요.
+            # Claude Code의 HTTP 훅 입력: Mod가 탐지기에 보내는 호출 그대로예요. 사용자 프롬프트만 이벤트로 띄우고,
+            # 나머지(CLAUDE.md, 자동 컨텍스트, 대화 기록, 도구 결과의 조각)는 번호를 맞추는 데만 쓰고 버려요.
             LIVE.touch()
             items = payload.get("tool_input", {}).get("items") if isinstance(payload.get("tool_input"), dict) else None
             if payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") == SCAN_TOOL and isinstance(items, list):
                 for item in items:
-                    if isinstance(item, dict) and item.get("source") == "user_prompt" and isinstance(item.get("text"), str) and item["text"]:
+                    if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"]:
+                        continue
+                    if item.get("source") == "user_prompt":
                         LIVE.add("prompt", None, "프롬프트", item["text"])
+                    else:
+                        LIVE.feed(item["text"])
             return self.send_json(200, {})
         kind = payload.get("kind")
         if kind == "session" and payload.get("state") in ("start", "end"):
@@ -362,7 +406,7 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        body = self.read_body()
+        body = self.read_body(MAX_HOOK_BODY if self.path == "/api/live/hook" else MAX_BODY)
         if self.path in ("/api/live/event", "/api/live/hook"):
             return self.live_post(self.path, body)
         if self.path != "/api/explain":
@@ -386,6 +430,14 @@ def live_worker(session: live.LiveSession) -> None:
         if item is None:
             continue
         event, ledger = item
+        if event.kind == "context":
+            # 화면에 띄우지 않는 글: 번호만 맞추고 버려요.
+            try:
+                feed_ledger(event.text, ledger)
+            except Exception:
+                pass
+            event.text = ""
+            continue
         started = time.perf_counter()
         try:
             result = explain(event.text, ledger)
@@ -413,6 +465,8 @@ def stop_live() -> None:
     if LIVE_WORKER is not None:
         LIVE_WORKER.join(timeout=5)
     LIVE, LIVE_TOKEN, LIVE_WORKER = None, "", None
+    with SCAN_CACHE_LOCK:
+        SCAN_CACHE.clear()
 
 
 def main() -> None:

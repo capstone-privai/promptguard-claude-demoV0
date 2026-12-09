@@ -1,0 +1,134 @@
+# 데모 화면 세션 연결 (시연 전용)
+
+`promptguard run`으로 띄운 Claude Code 세션에서 프롬프트를 보내거나 도구가 실행되면, 가리기 전 원문이 데모 화면(`src/demo-ui`)에 자동으로 뜨고 바로 검사돼요. 발표자는 화면에서 placeholder만 누르면 돼요.
+
+> **합성 프로젝트(`sample-protected-project`)에서만 쓰세요.** 가리기 전 원문을 화면에 띄우는 기능이에요. 기본은 꺼져 있고, 시연 실행 스크립트(`start-demo.cmd`, `start-demo.sh`)로 띄울 때만 켜져요. Mod(`src/native-mod`), Guard, 탐지기, 런처는 고치지 않았어요.
+
+## 실행
+
+```bash
+./start-demo.sh                 # macOS / Linux
+start-demo.cmd                  # Windows
+./start-demo.sh --rules-only    # 모델 없이 규칙 모듈만 (서버와 세션 둘 다)
+```
+
+스크립트가 하는 일:
+
+1. 탐지기 설정(`PG_DETECTOR_ENABLE`, `PG_ML_CHECKPOINT`, `PG_DETECTOR_CANDIDATE_POLICY`, `PG_VERIFIER_BUNDLE`, `PG_GITLEAKS_BIN`)과 포트(`PG_DEMO_PORT`, 기본 8787)를 스크립트 위쪽 "설정" 칸 한곳에서 정해요. 같은 이름의 환경 변수를 미리 주면 그 값이 우선이에요.
+2. 이번 실행에만 쓰는 임의 토큰(`PG_DEMO_TOKEN`, 16진수 48자)을 만들고, 훅을 붙이는 설정 파일(`.runtime/demo-live/settings.json`)을 만들어요. 이 파일에는 토큰이 들어가지 않아요(`$PG_DEMO_TOKEN`이라는 이름만 들어가요).
+3. 새 창에서 데모 서버를 띄우고 준비될 때까지 기다려요(최대 240초. 모델을 불러오는 데 시간이 걸려요).
+4. `sample-protected-project`에서 `promptguard run -- --settings <설정 파일>`을 실행해요. 서버와 세션이 같은 탐지기 설정을 써요.
+
+`--rules-only` 뒤에 적은 인자는 Claude Code로 그대로 넘어가요(예: `--model sonnet`). 런처가 검증한 Claude Code 버전(2.1.291)이 PATH에 없으면 `PG_CLAUDE_BINARY`로 알려 주세요. `PG_DEMO_NO_BROWSER=1`이면 화면을 자동으로 열지 않아요. macOS와 Linux에서 새 창을 열 수 없으면 서버를 같은 터미널 뒤에서 띄워요(`PG_DEMO_NO_WINDOW=1`로 고를 수도 있어요).
+
+## 동작 방식
+
+```
+Claude Code 세션 (promptguard run -- --settings ...)
+  ├─ Mod가 탐지기를 부를 때 (PreToolUse, mcp__pgdetector__scan_batch)
+  │     └─ HTTP 훅 ──POST /api/live/hook──▶ 데모 서버: 사용자 프롬프트는 이벤트로, 나머지 글은 번호 맞추기에만
+  ├─ 도구가 끝났을 때 (PostToolUse: Read, Bash, Grep ...)
+  │     └─ node live-hook/send.cjs ──POST /api/live/event──▶ 데모 서버: 도구 출력 이벤트
+  └─ 세션 시작·종료 (SessionStart, SessionEnd)
+        └─ node live-hook/send.cjs ──POST /api/live/event──▶ 데모 서버: 연결 상태, 번호 초기화
+
+데모 서버 (127.0.0.1, 메모리에만)
+  └─ 받은 순서대로 한 스레드가 검사 ──▶ 화면이 GET /api/live/events?after=N, /api/live/explain?id=N 으로 가져가요
+```
+
+- **보내는 쪽**은 실패해도 세션을 막지 않아요. HTTP 훅의 제한 시간은 0.3초, `send.cjs`는 300ms 뒤에 스스로 끝나고 아무것도 출력하지 않아요. 데모 서버가 꺼져 있으면 조용히 넘어가요.
+- **받는 쪽**은 이벤트를 받은 순서대로 하나씩 검사해요. 그래서 화면이 무엇을 먼저 열든 placeholder 번호는 세션 순서를 따라요.
+- **번호 맞추기**: Mod는 값마다 `[종류_번호]`를 주고 같은 값에는 같은 번호를 다시 써요. Mod는 프롬프트와 도구 출력뿐 아니라 CLAUDE.md, 자동 컨텍스트, 대화 기록도 검사하고, 거기서 가린 값이 번호를 먼저 가져가요. 데모 서버는 Mod가 탐지기에 보내는 글을 같은 순서로 전부 받아, 화면에 띄우지 않는 글은 검사해서 번호만 매기고 바로 버려요. 같은 글은 한 번만 검사해요(글의 해시로 결과를 기억해요. 글과 값은 기억하지 않아요).
+- 탐지기가 이번 글에서는 못 찾았지만 앞에서 가린 값이 다시 나오면, Mod처럼 같은 placeholder로 다시 가리고 화면에 "세션 금고"로 표시해요.
+- `/clear`와 압축은 같은 세션이라 번호가 이어지고, 세션을 새로 띄우면 이벤트 목록과 번호가 처음으로 돌아가요.
+
+## 왜 이렇게 붙였나 (0단계에서 확인한 것)
+
+Claude Code 2.1.291에서 합성 값으로 확인했어요. 값은 출력하지 않고 "placeholder 모양이 들어 있는지"만 봤어요.
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| Mod가 가리는 지점 | `hooks/register.mjs`가 프롬프트 제출, 도구 출력, CLAUDE.md, 자동 컨텍스트, 대화 기록을 받아 탐지기(`mcp__pgdetector__scan_batch`)로 검사하고 가려요 |
+| 훅을 하나 더 붙이는 방법 | `promptguard run -- --settings <파일>`. 런처는 `--` 뒤의 인자를 Claude Code로 넘겨요. 런처 코드를 고치지 않아도 돼요 |
+| 그렇게 붙인 `UserPromptSubmit` 훅이 받는 프롬프트 | **Mod가 이미 가린 내용** (placeholder 모양이 들어 있음). 원문을 받을 수 없어요 |
+| 그렇게 붙인 `PostToolUse` 훅이 받는 도구 출력 | **가리기 전 원문** (placeholder 모양 없음) |
+| Mod가 탐지기를 부를 때의 `PreToolUse` 훅 | 입력(`tool_input.items`)에 가리기 전 글이 `source`(예: `user_prompt`, `claude_md`, `read_result`)와 함께 들어 있어요 |
+| 훅 종류에 따른 지연 | 탐지기 호출은 한 턴에 30번 넘게 일어나요. node 스크립트 훅을 붙이면 한 턴에 약 4초, HTTP 훅은 0.1~0.5초가 늘어요 |
+| 데모 서버가 꺼져 있을 때 | HTTP 훅도 node 훅도 세션을 붙잡지 않아요 |
+
+그래서 프롬프트는 탐지기 호출에 붙인 **HTTP 훅**으로, 도구 출력과 세션 시작·종료는 **node 스크립트 훅**으로 받아요. `register.mjs`에 옵션을 넣는 방법은 필요하지 않았어요.
+
+## 보안 경계
+
+- 세션 연결(`/api/live/*`)은 환경 변수 `PG_DEMO_TOKEN`이 있을 때만 생겨요. 없으면 404예요.
+- 받는 쪽(`POST /api/live/event`, `POST /api/live/hook`)은 이 컴퓨터에서, 이 서버 주소(`127.0.0.1:<포트>` 또는 `localhost:<포트>`)로, 토큰과 함께 온 요청만 받아요. 다른 Origin은 403, 토큰이 없거나 틀리면 401이에요.
+- 이벤트 본문은 1MB까지예요(넘으면 413). 탐지기 호출을 그대로 받는 `/api/live/hook`만 런처의 한도와 같은 8MB까지 받아요.
+- 원문은 메모리에 최근 50개 이벤트만 두고, 서버를 끄면 사라져요. 파일, 로그, 감사 기록에 쓰지 않아요. 화면에 띄우지 않는 글은 검사한 뒤 바로 버려요.
+- `send.cjs`는 주소가 `127.0.0.1`이나 `localhost`가 아니면 보내지 않아요.
+- 토큰은 환경 변수로만 넘겨요. 예외는 macOS와 Linux에서 서버를 새 창으로 띄울 때예요. 새 창은 환경 변수를 물려받지 못해서, 설정과 토큰을 담은 실행 파일(`.runtime/demo-live/server.sh`, 본인만 읽을 수 있음)을 잠깐 만들고 스크립트가 끝날 때 지워요.
+- 화면이 가져가는 `GET /api/live/events`의 응답에는 원문이 들어 있어요(화면에 띄워야 하니까요). 토큰 없이도 이 컴퓨터의 같은 주소에서는 읽을 수 있어요. 그래서 합성 프로젝트 전용이에요.
+- 명령이나 검색어가 들어가는 제목(`Bash(...)`, `Grep(...)`)에는 세션이 복원한 원래 값이 있을 수 있어요. 그 이벤트의 검사가 끝나기 전에는 도구 이름만 보여 주고, 끝난 뒤에는 값을 placeholder로 바꿔 보여 줘요.
+
+## 확인 결과 (2026-12-09)
+
+조건: Windows 11 노트북, Claude Code 2.1.291, 합성 프로젝트 `sample-protected-project`, 모델 자리는 가짜 API(파일 세 개를 차례로 읽고 답하는 모델)가 맡았어요. **배터리로 돌린 값이에요**(전원 미연결, 전원 계획 "균형 조정"). 시간은 전원을 연결하면 달라질 수 있으니 참고용이에요. 확인 스크립트: `node tests/e2e/demo_live.mjs [--rules-only] [--no-hooks] [--via cmd|sh]`.
+
+프롬프트: "DB 연결이 실패하는 원인을 찾아줘. .env, config/database.json, logs/app.log를 확인해줘"
+
+### 화면의 placeholder와 모델이 본 placeholder
+
+| 이벤트 | 화면 | 모델이 본 것 | 같은가 |
+| --- | --- | --- | --- |
+| 프롬프트 | 없음 | 없음 | 같음 |
+| `Read(.env)` | `[PASSWORD_2]` `[API_KEY_1]` `[TOKEN_1]` | `[PASSWORD_2]` `[API_KEY_1]` `[TOKEN_1]` | 같음 |
+| `Read(config/database.json)` | `[PASSWORD_3]` `[PASSWORD_4]` | 모델에 가지 않음 (아래) | 비교할 수 없음 |
+| `Read(logs/app.log)` | 이벤트 없음 | 세션이 거기까지 가지 못함 | — |
+
+규칙만(`--rules-only`)과 ML+Verifier 둘 다 같은 결과였어요. 가려진 값이 모델로 간 것은 0건이에요.
+
+- `[PASSWORD_1]`은 화면에 나오지 않아요. 세션이 프로젝트의 `CLAUDE.md`에서 가린 값이 그 번호를 먼저 가져가기 때문이에요. 처음에는 화면이 `.env`의 비밀번호를 `[PASSWORD_1]`로 보여 줘서 모델이 본 `[PASSWORD_2]`와 달랐고, 화면에 띄우지 않는 글도 같은 순서로 번호를 매기게 고친 뒤 같아졌어요.
+- **`config/database.json`을 읽은 뒤의 요청은 Final Guard가 막아요**(`DETECTOR_FINDINGS: PASSWORD`). 그래서 세션이 거기서 끝나고 `logs/app.log`는 읽지 못해요. 훅을 붙이지 않아도(`--no-hooks`) 똑같이 막히므로 이 기능 때문이 아니에요. 규칙만 모드에서 확인한 원인: 값을 가린 뒤의 `...[PASSWORD_n]@demo-db.internal:<포트>/<DB 이름>`에서 credsweeper가 `<포트>/<DB 이름>` 부분(11자, 비밀값 아님)을 비밀번호로 봐요. 탐지기 쪽 일이라 여기서는 고치지 않았어요.
+- 이때 화면의 Final Guard 칸은 규칙만 모드에서는 "차단"으로 실제와 같았지만, ML+Verifier 모드에서는 "가린 뒤 전송"으로 나와 실제(차단)와 달랐어요. 화면의 Final Guard는 데모 서버가 그 이벤트의 가린 글만 자기 설정으로 다시 검사한 결과이고, 실제 Final Guard는 요청 전체를 자기 탐지기로 검사하기 때문이에요.
+
+### 걸린 시간
+
+"화면"은 서버가 이벤트를 받은 때부터 브라우저에 원문이 뜰 때까지, "검사 끝"은 placeholder가 뜰 때까지예요(브라우저에서 잰 값, 화면은 0.3초마다 새 이벤트를 확인해요). "검사"는 서버가 그 이벤트를 검사한 시간이에요.
+
+| 이벤트 | 규칙만: 화면 / 검사 끝 / 검사 | ML+Verifier: 화면 / 검사 끝 / 검사 |
+| --- | --- | --- |
+| 프롬프트 (67자) | 40ms / 47ms / 8ms | 238ms / 676ms / 672ms |
+| `Read(.env)` (246자) | 163ms / 182ms / 18ms | 293ms / 1,417ms / 1,413ms |
+| `Read(config/database.json)` (355자) | 17ms / 23ms / 16ms | 49ms / 2,112ms / 2,109ms |
+
+ML+Verifier의 검사 시간에는 같은 순간에 세션 쪽 탐지기 두 개(Mod, Final Guard)가 같은 모델로 검사하는 부하가 섞여 있어요. 브라우저 없이 돌린 다른 실행에서는 249ms / 577ms / 880ms였어요.
+
+데모 서버가 준비되기까지는 규칙만 약 6초, ML+Verifier 19~36초였어요.
+
+### ML+Verifier 모드에서 Final Guard 제한 시간
+
+이 PC에서 배터리로 돌렸을 때, 세션의 첫 요청(약 121KB)을 Final Guard가 검사하는 데 약 21초가 걸렸어요(둘째부터는 0.4~0.7초). 런처의 기본 제한 시간(`detectorTimeoutMs` 5000)으로는 첫 요청이 `DETECTOR_TIMEOUT`으로 막히고 다시 시도해도 계속 막혀서(11번, 약 335초) 세션이 진행되지 않았어요. 위 결과는 `PG_DETECTOR_TIMEOUT_MS=60000`을 주고 얻었어요. 훅을 붙이지 않아도 같았으므로(21.1초 대 21.6초) 이 기능 때문이 아니에요. 전원을 연결했을 때는 재지 못했어요. 시연 실행 스크립트는 이 값을 정하지 않아요.
+
+### 훅을 붙인 채 Mod의 가리기와 복원
+
+Mod는 고치지 않았어요. Claude Code 2.1.291에서 기존 e2e 다섯 개를 훅 없이 한 번, 데모 훅을 붙이고(`--settings`) 데모 서버를 켠 채로 한 번 돌렸어요.
+
+| e2e | 확인 항목 | 훅 없이 | 훅 붙여서 |
+| --- | --- | --- | --- |
+| `gaps.mjs` | 25 | 통과 (51초) | 통과 (75초) |
+| `contexts.mjs` | 45 | 통과 (93초) | 통과 (141초) |
+| `restore_history.mjs` | 50 | 통과 (38초) | 통과 (58초) |
+| `secret_dump.mjs` | 21 | 통과 (34초) | 통과 (45초) |
+| `fail_closed.mjs` | 21 | 통과 (19초) | 통과 (23초) |
+
+훅을 붙인 쪽에서 데모 서버는 이벤트 86개를 받았어요(훅이 실제로 동작했다는 뜻이에요). 기존 e2e 스크립트에는 Claude Code 인자를 더 넘기는 환경 변수(`PG_E2E_CLAUDE_ARGS`)만 더했고, 확인 항목은 바꾸지 않았어요. 시간이 늘어난 것은 세션마다 훅이 붙어서예요(배터리, 한 번씩만 돌린 값).
+
+시연 실행 스크립트 두 개도 실제로 돌렸어요(`--via cmd`, `--via sh`, 규칙만): 서버가 뜨고, 세션이 훅과 함께 실행되고, 화면과 모델의 placeholder가 같았어요.
+
+## 한계
+
+- 실패한 도구 호출(예: 없는 파일 읽기)은 Claude Code가 PostToolUse를 부르지 않아서 이벤트가 생기지 않아요.
+- 화면의 Final Guard 칸은 실제 Final Guard의 결정이 아니에요(위 참고). 실제로 막혔는지는 세션 창에서 확인해요.
+- 번호는 데모 서버가 세션과 같은 글을 같은 순서로 검사해서 맞춰요. 서버와 세션의 탐지기 설정이 다르거나(스크립트로 띄우면 같아요), 훅이 제한 시간(0.3초)을 넘겨 글 하나가 빠지면 그 뒤 번호가 어긋날 수 있어요.
+- 세션 도중에 데모 서버를 다시 띄우면 번호가 1부터 다시 시작해서 세션과 달라져요. 세션도 다시 띄워 주세요.
+- 이벤트는 최근 50개만 남아요.
+- macOS와 Linux용 `start-demo.sh`는 Windows의 Git Bash에서만 돌려 봤어요(새 창 없이). macOS의 Terminal 새 창과 Linux 터미널 경로는 실행해 보지 못했어요.
