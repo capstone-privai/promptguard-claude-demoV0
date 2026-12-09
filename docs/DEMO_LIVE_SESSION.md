@@ -17,7 +17,8 @@ start-demo.cmd                  # Windows
 1. 탐지기 설정(`PG_DETECTOR_ENABLE`, `PG_ML_CHECKPOINT`, `PG_DETECTOR_CANDIDATE_POLICY`, `PG_VERIFIER_BUNDLE`, `PG_GITLEAKS_BIN`)과 포트(`PG_DEMO_PORT`, 기본 8787)를 스크립트 위쪽 "설정" 칸 한곳에서 정해요. 같은 이름의 환경 변수를 미리 주면 그 값이 우선이에요.
 2. 이번 실행에만 쓰는 임의 토큰(`PG_DEMO_TOKEN`, 16진수 48자)을 만들고, 훅을 붙이는 설정 파일(`.runtime/demo-live/settings.json`)을 만들어요. 이 파일에는 토큰이 들어가지 않아요(`$PG_DEMO_TOKEN`이라는 이름만 들어가요).
 3. 새 창에서 데모 서버를 띄우고 준비될 때까지 기다려요(최대 240초. 모델을 불러오는 데 시간이 걸려요).
-4. `sample-protected-project`에서 `promptguard run -- --settings <설정 파일>`을 실행해요. 서버와 세션이 같은 탐지기 설정을 써요.
+4. 모델을 쓸 때만(`--rules-only`가 아닐 때): Final Guard가 탐지기를 기다리는 시간을 60초로 늘리고(`PG_DETECTOR_TIMEOUT_MS=60000`. 제품 기본값 5초는 그대로예요), 세션의 탐지기 두 개(Mod용, Final Guard용)가 준비되는 대로 합성 글로 검사를 한 번씩 보내 모델을 미리 올려 둬요(`live-hook/warmup.cjs`, 뒤에서 조용히 돌아요). 런처가 탐지기와 Claude Code를 한 번에 띄우기 때문에 런처를 고치지 않고 옆에서 기다렸다가 보내요.
+5. `sample-protected-project`에서 `promptguard run -- --settings <설정 파일>`을 실행해요. 서버와 세션이 같은 탐지기 설정을 써요.
 
 `--rules-only` 뒤에 적은 인자는 Claude Code로 그대로 넘어가요(예: `--model sonnet`). 런처가 검증한 Claude Code 버전(2.1.291)이 PATH에 없으면 `PG_CLAUDE_BINARY`로 알려 주세요. `PG_DEMO_NO_BROWSER=1`이면 화면을 자동으로 열지 않아요. macOS와 Linux에서 새 창을 열 수 없으면 서버를 같은 터미널 뒤에서 띄워요(`PG_DEMO_NO_WINDOW=1`로 고를 수도 있어요).
 
@@ -106,7 +107,16 @@ ML+Verifier의 검사 시간에는 같은 순간에 세션 쪽 탐지기 두 개
 
 ### ML+Verifier 모드에서 Final Guard 제한 시간
 
-이 PC에서 배터리로 돌렸을 때, 세션의 첫 요청(약 121KB)을 Final Guard가 검사하는 데 약 21초가 걸렸어요(둘째부터는 0.4~0.7초). 런처의 기본 제한 시간(`detectorTimeoutMs` 5000)으로는 첫 요청이 `DETECTOR_TIMEOUT`으로 막히고 다시 시도해도 계속 막혀서(11번, 약 335초) 세션이 진행되지 않았어요. 위 결과는 `PG_DETECTOR_TIMEOUT_MS=60000`을 주고 얻었어요. 훅을 붙이지 않아도 같았으므로(21.1초 대 21.6초) 이 기능 때문이 아니에요. 전원을 연결했을 때는 재지 못했어요. 시연 실행 스크립트는 이 값을 정하지 않아요.
+이 PC에서 배터리로 돌렸을 때, 세션의 첫 요청(약 121KB)을 Final Guard가 검사하는 데 약 21초가 걸렸어요(둘째부터는 0.4~0.7초). 런처의 기본 제한 시간(`detectorTimeoutMs` 5000)으로는 첫 요청이 `DETECTOR_TIMEOUT`으로 막히고 다시 시도해도 계속 막혀서(11번, 약 335초) 세션이 진행되지 않았어요. 위 결과는 `PG_DETECTOR_TIMEOUT_MS=60000`을 주고 얻었어요. 훅을 붙이지 않아도 같았으므로(21.1초 대 21.6초) 이 기능 때문이 아니에요. 전원을 연결했을 때는 재지 못했어요.
+
+그래서 시연 실행 스크립트는 모델을 쓸 때 제한 시간을 60초로 늘리고, 탐지기를 합성 글로 한 번씩 미리 검사해요(위 "실행" 4번). 넣은 뒤 배터리로 두 번(`--via cmd`, `--via sh`) 돌린 결과:
+
+| | 예열 검사 (Mod용 / Final Guard용) | Final Guard 첫 요청 검사 (110KB) | 둘째, 셋째 요청 |
+| --- | --- | --- | --- |
+| `start-demo.cmd` | 317ms / 290ms | 43.5초 | 1.1초, 1.9초 |
+| `start-demo.sh` | 312ms / 524ms | 44.6초 | 1.5초, 1.6초 |
+
+예열은 동작하지만 첫 요청 검사는 줄지 않았어요. 탐지기 하나에 따로 재 보니 모델을 처음 쓰는 비용은 약 0.15초(작은 글 첫 검사 306ms, 둘째 156ms)뿐이고, 첫 요청이 오래 걸리는 까닭은 Claude Code의 시스템 프롬프트와 도구 설명 등 약 110~120KB를 처음으로 전부 검사하기 때문이에요(3KB 글 40개 검사에 약 27초). Final Guard는 한 번 검사한 글의 결과를 기억해서 둘째 요청부터는 빨라요. 전원을 연결한 상태의 값은 아직 재지 못했어요.
 
 ### 훅을 붙인 채 Mod의 가리기와 복원
 

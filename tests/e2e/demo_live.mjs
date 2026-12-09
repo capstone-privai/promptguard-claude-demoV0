@@ -188,7 +188,7 @@ try {
   const sessionStart = Date.now()
   // Through the start script, the script itself sets the detector, the token and the hooks; this only picks the port.
   const result = await runLauncher({
-    ...base, ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1' } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
+    ...base, ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1', PG_DEMO_WARMUP_REPORT: path.join(OUT, 'warmup.json') } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
     PG_UPSTREAM_BASE_URL: provider.url, PG_RUNTIME_DIR: path.join(OUT, 'runtime'), PG_AUDIT_PATH: path.join(OUT, 'audit'),
     PG_GUARD_PORT: String(guardPort), PG_MOD_DETECTOR_PORT: String(modPort), PG_GUARD_DETECTOR_PORT: String(guardDetectorPort),
     CLAUDE_CONFIG_DIR: path.join(OUT, 'cfg'), ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
@@ -203,6 +203,10 @@ try {
   const guardBlocks = guard.filter(row => row.decision !== 'allow')
   console.log(`final guard: ${guard.length} request(s), ${guardBlocks.length} blocked${guardBlocks.length ? ` (${guardBlocks.map(row => `${row.reason}: ${row.finding_types.join(',')}`).join('; ')})` : ''}; files the model got: ${Object.keys(modelView(provider.requests).tools).length} of ${FILES.length}`)
 
+  console.log(`final guard scan per request: ${guard.map(row => `${Math.round(row.scan_latency_ms)} ms`).join(', ') || 'none'} (first request ${guard.length ? Math.round(guard[0].body_size / 1024) : 0} KB)`)
+  const warmFile = path.join(OUT, 'warmup.json')
+  if (fs.existsSync(warmFile)) console.log(`warm-up: ${JSON.parse(fs.readFileSync(warmFile, 'utf8')).map(row => `${row.name} ready after ${row.ready_ms} ms, scan ${row.scan_ms} ms, ${row.ok ? 'ok' : 'FAILED'}`).join('; ')}`)
+  else if (VIA && !RULES_ONLY) console.log('warm-up: no report was written')
   // The screen's side: the events the server holds and its explanation of each.
   if (NO_HOOKS) throw new Error('done')
   const listed = watch ? (watch.seen.listed || { events: [] }) : await (await fetch(`${demoUrl}/api/live/events?after=0`)).json()

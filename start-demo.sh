@@ -24,6 +24,9 @@ else
   export PG_ML_CHECKPOINT="${PG_ML_CHECKPOINT:-models/span-creddata-np-mmbert-base}"
   export PG_DETECTOR_CANDIDATE_POLICY="${PG_DETECTOR_CANDIDATE_POLICY:-verifier}"
   export PG_VERIFIER_BUNDLE="${PG_VERIFIER_BUNDLE:-models/verifier-creddata-np-mmbert-small}"
+  # Final Guard가 탐지기를 기다리는 시간(ms). 모델을 쓰면 세션의 첫 요청 검사가 제품 기본값(5초)보다 오래 걸릴 수 있어요.
+  # 시연에서만 늘려요. 제품 기본값(promptguard.config.json)은 그대로예요.
+  export PG_DETECTOR_TIMEOUT_MS="${PG_DETECTOR_TIMEOUT_MS:-60000}"
 fi
 # gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 #   예: PG_GITLEAKS_BIN=/usr/local/bin/gitleaks ./start-demo.sh
@@ -71,7 +74,7 @@ write_launch() {
   chmod 700 "$LAUNCH"
 }
 
-echo "[1/2] 데모 서버를 띄워요: $PG_DEMO_URL"
+echo "[1/3] 데모 서버를 띄워요: $PG_DEMO_URL"
 if [ -n "$NO_WINDOW" ]; then
   "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $SERVER_ARGS >/dev/null 2>&1 &
   SERVER_PID=$!
@@ -94,6 +97,13 @@ if ! node "$ROOT/src/demo-ui/live-hook/settings.cjs" --wait "$PG_DEMO_URL" 240; 
   exit 1
 fi
 
-echo "[2/2] 합성 프로젝트에서 PromptGuard 세션을 시작해요: sample-protected-project"
+# 모델을 쓸 때만: 세션의 탐지기 두 개(Mod용, Final Guard용)가 준비되는 대로 합성 글로 검사를 한 번씩 보내 모델을 미리 올려 둬요.
+# 런처가 탐지기와 Claude Code를 한 번에 띄우기 때문에, 옆에서 기다렸다가 보내요. 아무것도 출력하지 않아요.
+if [ -z "$MODE" ]; then
+  echo "[2/3] 탐지기가 준비되면 합성 글로 한 번 검사해 모델을 미리 올려 둬요 (뒤에서)"
+  node "$ROOT/src/demo-ui/live-hook/warmup.cjs" </dev/null >/dev/null 2>&1 &
+fi
+
+echo "[3/3] 합성 프로젝트에서 PromptGuard 세션을 시작해요: sample-protected-project"
 cd "$ROOT/sample-protected-project"
 node "$ROOT/src/launcher/cli.cjs" run -- --settings "$HOOKS" "$@"
