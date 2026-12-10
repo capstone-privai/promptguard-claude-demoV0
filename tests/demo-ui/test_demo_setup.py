@@ -68,7 +68,7 @@ class Defaults(unittest.TestCase):
         # Final Guard stop the first request: false positives in text no Mod hook reaches. The demo sends only the
         # tools it uses and only the launcher's MCP server. The options sit before --settings, so a prompt given
         # on the command line is not read as one more tool name.
-        tools = "Read,Bash,Grep,Glob,Edit,Write"
+        tools = "Read,Grep,Glob"
         cmd, sh = read("start-demo.cmd"), read("start-demo.sh")
         self.assertIn(f'if not defined PG_DEMO_TOOLS set "PG_DEMO_TOOLS={tools}"', cmd)
         self.assertIn('run -- --strict-mcp-config --tools "%PG_DEMO_TOOLS%" --settings "%HOOKS%"%REST%', cmd)

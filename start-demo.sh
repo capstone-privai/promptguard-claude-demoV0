@@ -15,6 +15,11 @@ cd "$ROOT"
 
 MODE=""
 if [ "${1:-}" = "--rules-only" ]; then MODE="--rules-only"; shift; fi
+# --examples: ML+Verifier 데모 서버를 하나 더 띄워요. 예시 버튼 전용이고 세션과 연결하지 않아요. --rules-only와 함께 써요.
+EXAMPLES=""
+if [ "${1:-}" = "--examples" ]; then
+  EXAMPLES=1; shift
+fi
 
 # ===== 설정: 탐지기와 포트는 여기 한곳에서 정해요. 데모 서버와 세션이 같은 값을 써요. =====
 # 같은 이름의 환경 변수를 미리 주면 그 값이 우선이에요. --rules-only면 모델 설정을 모두 비워요.
@@ -37,12 +42,15 @@ export PG_DETECTOR_PLACEHOLDER_KEY_FILTER="${PG_DETECTOR_PLACEHOLDER_KEY_FILTER:
 export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"
 # 시연 세션이 쓰는 도구 목록. 실제 로그인 환경에서는 Claude Code의 내장 도구 설명(PowerShell, Artifact)과 커넥터 도구
 # 설명에서 Final Guard가 오탐을 내 첫 요청부터 막아요. 그래서 시연에 쓰는 도구만 싣고(--tools), MCP 서버도 런처가 주는
-# 것만 써요(--strict-mcp-config). Final Guard는 그대로 모든 글을 검사해요.
-export PG_DEMO_TOOLS="${PG_DEMO_TOOLS:-Read,Bash,Grep,Glob,Edit,Write}"
+# 것만 써요(--strict-mcp-config). Final Guard는 그대로 모든 글을 검사해요. Bash는 뺐어요: 모델이 명령을 직접 짜면 그 코드와
+# 자동 모드 분류기 요청에서도 오탐이 나요.
+export PG_DEMO_TOOLS="${PG_DEMO_TOOLS:-Read,Grep,Glob}"
 # gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 #   예: PG_GITLEAKS_BIN=/usr/local/bin/gitleaks ./start-demo.sh
 if [ -n "${PG_GITLEAKS_BIN:-}" ]; then export PG_GITLEAKS_BIN; fi
 export PG_DEMO_PORT="${PG_DEMO_PORT:-8787}"
+# --examples로 띄우는 예시 화면의 포트.
+export PG_DEMO_EXAMPLES_PORT="${PG_DEMO_EXAMPLES_PORT:-8788}"
 # 새 창을 열 수 없는 환경이면 PG_DEMO_NO_WINDOW=1 로 서버를 이 터미널 뒤에서 띄워요(서버 출력은 버려요).
 NO_WINDOW="${PG_DEMO_NO_WINDOW:-}"
 # PG_DEMO_NO_BROWSER=1 이면 데모 화면을 브라우저로 자동으로 열지 않아요.
@@ -65,10 +73,12 @@ HOOKS="$RUN/settings.json"
 node "$ROOT/src/demo-ui/live-hook/settings.cjs" --url "$PG_DEMO_URL" --out "$HOOKS"
 
 SERVER_PID=""
+EXAMPLES_PID=""
 LAUNCH="$RUN/server.sh"
 cleanup() {
   rm -f "$LAUNCH"
   if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+  if [ -n "$EXAMPLES_PID" ]; then kill "$EXAMPLES_PID" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 
@@ -102,6 +112,14 @@ else
   echo "새 창을 열 터미널을 찾지 못해서 서버를 이 터미널 뒤에서 띄워요." >&2
   "$PY" src/demo-ui/server.py --port "$PG_DEMO_PORT" $SERVER_ARGS >/dev/null 2>&1 &
   SERVER_PID=$!
+fi
+# 예시 화면: 이 터미널 뒤에서 띄워요(출력은 버려요). 모델 설정을 비워 둔 채라 서버가 자기 기본값(v6 ML+Verifier)을 써요.
+# 세션의 토큰은 쓰지 않아요. 세션이 끝나면 같이 꺼요.
+if [ -n "$EXAMPLES" ] && [ -z "$MODE" ]; then echo "--examples는 --rules-only와 함께 쓸 때만 예시 화면을 띄워요." >&2; fi
+if [ -n "$EXAMPLES" ] && [ -n "$MODE" ]; then
+  echo "[예시] ML+Verifier 예시 화면을 띄워요. 세션과 연결하지 않아요: http://127.0.0.1:$PG_DEMO_EXAMPLES_PORT"
+  "$PY" src/demo-ui/server.py --port "$PG_DEMO_EXAMPLES_PORT" --examples-only ${PG_DEMO_NO_BROWSER:+--no-browser} >/dev/null 2>&1 &
+  EXAMPLES_PID=$!
 fi
 if ! node "$ROOT/src/demo-ui/live-hook/settings.cjs" --wait "$PG_DEMO_URL" 240; then
   echo "데모 서버가 뜨지 않았어요. 서버 창에 나온 안내를 확인해 주세요. (모델 없이 보려면 --rules-only)" >&2
