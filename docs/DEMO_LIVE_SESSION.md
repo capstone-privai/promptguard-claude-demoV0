@@ -15,30 +15,39 @@ start-demo.cmd                  # Windows
 스크립트가 하는 일:
 
 1. 탐지기 설정(`PG_DETECTOR_ENABLE`, `PG_ML_CHECKPOINT`, `PG_DETECTOR_CANDIDATE_POLICY`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_PLACEHOLDER_KEY_FILTER`, `PG_GITLEAKS_BIN`)과 포트(`PG_DEMO_PORT`, 기본 8787)를 스크립트 위쪽 "설정" 칸 한곳에서 정해요. 같은 이름의 환경 변수를 미리 주면 그 값이 우선이에요. 기본 모델은 v6 번들 두 개(`models/span-traj-combined-v6-mmbert-base`, `models/verifier-traj-combined-v6-mmbert-small`)예요. GitHub 모델 저장소에는 없으니 팀 드라이브 `publish-v6` 폴더에서 tar 두 개를 받아 옆 폴더 `promptguard-model\models`에 풀어 둬요. `PG_DETECTOR_PLACEHOLDER_KEY_FILTER=on`은 이미 가린 접속 주소의 포트와 경로를 다시 잡는 오탐을 걸러요(제품 기본값은 꺼짐. 시연에서만 켜요).
-2. 이번 실행에만 쓰는 임의 토큰(`PG_DEMO_TOKEN`, 16진수 48자)을 만들고, 훅을 붙이는 설정 파일(`.runtime/demo-live/settings.json`)을 만들어요. 이 파일에는 토큰이 들어가지 않아요(`$PG_DEMO_TOKEN`이라는 이름만 들어가요).
+2. 이번 실행에만 쓰는 임의 토큰(`PG_DEMO_TOKEN`, 16진수 48자)을 만들고, 훅을 붙이는 설정 파일(`.runtime/demo-live/settings.json`)을 만들어요. 이 파일에는 토큰이 들어가지 않아요(`$PG_DEMO_TOKEN`이라는 이름만 들어가요). Final Guard를 끄는 시연 설정(`PG_DEMO_FINAL_GUARD`, 기본 `off`)이면 이 파일에 API 주소(`env.ANTHROPIC_BASE_URL`)도 넣어요.
 3. 새 창에서 데모 서버를 띄우고 준비될 때까지 기다려요(최대 240초. 모델을 불러오는 데 시간이 걸려요).
-4. 모델을 쓸 때만(`--rules-only`가 아닐 때): Final Guard가 탐지기를 기다리는 시간을 60초로 늘리고(`PG_DETECTOR_TIMEOUT_MS=60000`. 제품 기본값 5초는 그대로예요), 세션의 탐지기 두 개(Mod용, Final Guard용)가 준비되는 대로 합성 글로 검사를 한 번씩 보내 모델을 미리 올려 둬요(`live-hook/warmup.cjs`, 뒤에서 조용히 돌아요). 런처가 탐지기와 Claude Code를 한 번에 띄우기 때문에 런처를 고치지 않고 옆에서 기다렸다가 보내요.
-5. `sample-protected-project`에서 `promptguard run -- --strict-mcp-config --tools "Read,Grep,Glob" --settings <설정 파일>`을 실행해요(도구 목록을 고정하는 이유는 아래에 있어요). 서버와 세션이 같은 탐지기 설정을 써요.
+4. Final Guard가 꺼져 있으면 터미널에 "Final Guard 꺼짐 (시연 설정)" 한 줄을 적고, `sample-protected-project`에서 `promptguard run -- --settings <설정 파일>`을 실행해요. 서버와 세션이 같은 탐지기 설정을 써요.
 
 `--rules-only` 뒤에 적은 인자는 Claude Code로 그대로 넘어가요(예: `--model sonnet`). 런처가 검증한 Claude Code 버전(2.1.291)이 PATH에 없으면 `PG_CLAUDE_BINARY`로 알려 주세요. `PG_DEMO_NO_BROWSER=1`이면 화면을 자동으로 열지 않아요. macOS와 Linux에서 새 창을 열 수 없으면 서버를 같은 터미널 뒤에서 띄워요(`PG_DEMO_NO_WINDOW=1`로 고를 수도 있어요).
 
-### 도구 목록을 고정해 띄우는 이유
+### 시연에서는 Final Guard를 꺼요
 
-시연 세션은 도구 목록을 고정해 띄워요: `--strict-mcp-config --tools "Read,Grep,Glob"`. 실제 로그인 환경에서는 Claude Code가 요청에 싣는 내장 도구 설명(`PowerShell`, `Artifact`)과 계정에 연결된 커넥터의 도구 설명에서 Final Guard가 오탐을 내 첫 요청부터 막기 때문이에요. 도구 설명은 Mod 훅이 닿지 않는 자리라 Mod가 가릴 수도 없어요. Final Guard는 그대로 모든 글을 검사하고, 시연에 쓰지 않는 도구 정의를 요청에 싣지 않을 뿐이에요. Bash는 뺐어요. 모델이 명령을 직접 짜면 그 코드와 자동 모드 분류기 요청에서도 오탐이 나기 때문이에요. 목록은 `PG_DEMO_TOOLS`로 바꿀 수 있어요.
+시연 실행 스크립트는 세션을 Final Guard 없이 띄워요(`PG_DEMO_FINAL_GUARD`, 스크립트의 기본값 `off`). 이 스크립트로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. 런처, Guard, Mod, 탐지기는 고치지 않았어요.
 
-**시연 구성: 세션은 규칙만, ML과 Verifier는 예시 화면으로.** ML+Verifier는 실제 API에서 도구 호출 ID 오탐으로 도구를 쓰는 턴이 막혀요(API가 주는 `toolu_…` ID를 ml-span이 SECRET으로 잡아요). 그래서 시연 세션은 `start-demo.cmd --rules-only --examples`(macOS/Linux는 `./start-demo.sh --rules-only --examples`)로 띄워요. 8787 화면은 세션과 연결된 규칙만 화면이고, 8788 화면은 ML+Verifier로 예시 버튼만 보여 주는 화면이에요. 8788 화면 맨 위에는 "예시 전용 · 세션과 연결 안 됨"이 나와요. 이 서버는 `--examples-only`로 떠서 세션의 토큰이 있어도 세션 연결(`/api/live/*`)이 생기지 않아요. 포트는 `PG_DEMO_EXAMPLES_PORT`로 바꿔요.
-
-2026-12-11에 실제 로그인 환경(Windows, Claude Code 2.1.291, 대화형)의 첫 요청을 잡아 확인한 것이에요. 잡힌 것은 모두 `tools[].description` 안의 일반 글이었고 비밀 값이 아니었어요.
+**왜 끄나.** 2026-12-11에 실제 로그인 환경(Windows, Claude Code 2.1.291, 대화형, 실제 API)에서 확인해 보니, Final Guard가 Mod의 훅이 닿지 않는 글에서 오탐으로 요청을 막아 세션이 끝까지 가지 못했어요. 잡힌 것은 모두 Claude Code나 API가 만든 글이었고 사용자의 비밀은 없었어요. 값은 적지 않고 자리와 규칙만 적어요.
 
 | 모드 | 어디서 | 탐지기 · 규칙 |
 | --- | --- | --- |
-| 규칙만 | 내장 도구 `PowerShell`의 설명(명령 예시) | credsweeper `Token`, 강한 후보 |
-| 규칙만 | 내장 도구 `Artifact`의 설명(CSS 선택자 이름) | credsweeper `Token`, 강한 후보 |
-| ML+Verifier | Figma 커넥터 도구 하나의 설명(매개변수 이름 일부) | ml-span → 애매한 후보 → Verifier 0.9999 |
+| 규칙만 | 내장 도구 `PowerShell`, `Artifact`의 설명 | credsweeper `Token`, 강한 후보 |
+| ML+Verifier | 커넥터 도구 하나의 설명(매개변수 이름 일부) | ml-span → 애매한 후보 → Verifier 0.9999 |
+| ML+Verifier | 실제 API가 주는 도구 호출 ID(`tool_use.id`, `tool_result.tool_use_id`, base64 모양 30자) | ml-span, 강한 후보 |
+| 규칙만 | 자동 모드 분류기 요청의 시스템 프롬프트(Claude Code 자체의 글) 다섯 군데 | shell-aware 1, credsweeper `Secret`/`Credential` 4 |
+| 규칙만 | 모델이 직접 짠 셸 명령 속 코드 네 군데 | promptguard-rules 3, credsweeper `Password` 1 |
 
-- 두 내장 도구의 문장은 `claude.exe` 안에 들어 있는 글이에요. 격리된 설정 폴더로 돌리는 테스트에는 이 도구들이 없어서 드러나지 않았어요.
-- 첫 요청 크기는 그대로 띄우면 331.8KB(도구 99개), `--strict-mcp-config`만 주면 191.5KB(도구 34개), 도구 여섯 개(`Read,Bash,Grep,Glob,Edit,Write`)로 고정하면 36KB(도구 8개: 여섯 개와 Claude Code가 늘 싣는 `EndConversation`, Mod의 검사 도구), 지금 기본값인 세 개(`Read,Grep,Glob`)로는 31KB(도구 5개)예요. 도구를 고정한 요청에서는 두 모드 모두 0개가 잡혔어요. 다만 그 뒤의 요청에서 다른 오탐이 드러났어요(아래 "확인 결과 3").
-- 탐지기 쪽 `Token` 오탐 수정은 이 브랜치에서 하지 않아요.
+격리 폴더와 모의 모델로 돌리는 테스트에는 없는 글이에요(도구 99개의 설명, 실제 모양의 ID, 분류기 요청). 탐지기 쪽 수정은 이 브랜치에서 하지 않아요.
+
+**어떻게 끄나.** 스크립트가 세션에 붙이는 설정 파일(`.runtime/demo-live/settings.json`)에 `env.ANTHROPIC_BASE_URL`을 하나 더 넣어요. 값은 Final Guard가 요청을 넘기던 주소예요(`PG_UPSTREAM_BASE_URL`, 없으면 `promptguard.config.json`의 `upstreamBaseUrl`). Claude Code는 설정 파일의 `env`를 런처가 준 환경 변수 위에 덮어쓰므로(2.1.291에서 확인) 이 세션의 요청은 API로 바로 가요. 런처는 Final Guard를 전처럼 띄우고 "Final Guard ready"라고 적지만, 그 Guard에는 요청이 오지 않아요.
+
+**꺼진 세션에서 보이는 것.**
+
+- 터미널: 세션을 시작하기 직전에 "Final Guard 꺼짐 (시연 설정): 이 세션의 요청은 Final Guard를 거치지 않아요…" 한 줄이 나와요. 데모 서버 창에도 같은 말이 나와요.
+- 화면: 맨 위에 "Final Guard 꺼짐 (시연 설정)" 띠가 나와요. 세션 이벤트의 "실제 판정" 칸은 "꺼짐"이고, 텍스트 위의 한 줄도 "Final Guard 실제 판정: 꺼짐"이에요. 통과나 차단으로 보이지 않아요. "이 글만 다시 검사한 결과" 칸은 전처럼 데모 서버가 계산해서 보여 줘요.
+- 서버: 감사 기록을 읽지 않고, `/api/status`와 `/api/live/events`에 `final_guard: "off"`를 실어요.
+
+**남는 것과 없어지는 것.** Mod의 가리기와 복원은 그대로예요(프롬프트, 도구 출력, 시스템 프롬프트의 값이 자리표시자로 바뀌어요). 없어지는 것은 두 번째 검사예요. Mod가 놓친 값이나 훅이 닿지 않는 자리의 값은 그대로 나가요. 그래서 합성 프로젝트(`sample-protected-project`)에서만 써요.
+
+**다시 켜려면.** `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요(Windows는 `set PG_DEMO_FINAL_GUARD=on` 뒤에 `start-demo.cmd`). 그러면 설정 파일에 `env`가 들어가지 않고, 화면의 "실제 판정" 칸이 전처럼 감사 기록을 따라가요.
 
 ## 동작 방식
 
@@ -66,6 +75,7 @@ Claude Code 세션 (promptguard run -- --settings ...)
 화면의 Final Guard 테두리에는 칸이 두 개예요.
 
 - **실제 판정**: 세션의 Final Guard가 실제 요청에 내린 판정이에요. 데모 서버가 런처의 감사 기록(`guard-audit.jsonl`. `PG_AUDIT_PATH` 폴더, 없으면 `promptguard.config.json`의 `auditPath`)에 새로 붙는 줄만 읽어요. 이 파일에는 글이 없고 판정(`allow`/`block`), 이유, 종류, 개수, 시각만 있어요. 서버를 띄우기 전에 있던 줄은 읽지 않아요.
+- Final Guard를 끈 세션(시연 스크립트의 기본)에서는 **실제 판정** 칸이 "꺼짐"으로 나오고 감사 기록을 읽지 않아요.
 - **이 글만 다시 검사한 결과**: 데모 서버가 그 이벤트의 가린 글만 자기 탐지기로 다시 검사한 결과예요(전에는 이 칸 하나뿐이었어요). 예시 버튼과 직접 입력에서는 이 칸만 나와요.
 
 이벤트와 판정을 잇는 규칙: 한 턴에 도구 출력이 여러 개여도 요청은 하나예요. 그래서 **직전 요청 이후에 온 이벤트 전부**에 그다음 요청의 판정을 붙여요. 이벤트가 도착한 시각과 감사 기록 줄의 시각으로 순서를 정해요. 그 사이에 요청이 여러 개면(다시 시도 등) 하나라도 막혔을 때 "차단"으로 보여 줘요. 아직 요청이 나가지 않은 이벤트는 "요청 전"이에요. 실제 판정이 있으면 화면 위쪽의 "차단" 표시와 모델 서버 칸은 실제 판정을 따라요.
@@ -134,16 +144,9 @@ ML+Verifier의 검사 시간에는 같은 순간에 세션 쪽 탐지기 두 개
 
 ### ML+Verifier 모드에서 Final Guard 제한 시간
 
-이 PC에서 배터리로 돌렸을 때, 세션의 첫 요청(약 121KB)을 Final Guard가 검사하는 데 약 21초가 걸렸어요(둘째부터는 0.4~0.7초). 런처의 기본 제한 시간(`detectorTimeoutMs` 5000)으로는 첫 요청이 `DETECTOR_TIMEOUT`으로 막히고 다시 시도해도 계속 막혀서(11번, 약 335초) 세션이 진행되지 않았어요. 위 결과는 `PG_DETECTOR_TIMEOUT_MS=60000`을 주고 얻었어요. 훅을 붙이지 않아도 같았으므로(21.1초 대 21.6초) 이 기능 때문이 아니에요. 전원을 연결했을 때는 재지 못했어요.
+> 아래 값은 Final Guard를 켜고 잰 것이에요. 지금 시연 스크립트는 Final Guard를 끄고 띄워요(위 "시연에서는 Final Guard를 꺼요").
 
-그래서 시연 실행 스크립트는 모델을 쓸 때 제한 시간을 60초로 늘리고, 탐지기를 합성 글로 한 번씩 미리 검사해요(위 "실행" 4번). 넣은 뒤 배터리로 두 번(`--via cmd`, `--via sh`) 돌린 결과:
-
-| | 예열 검사 (Mod용 / Final Guard용) | Final Guard 첫 요청 검사 (110KB) | 둘째, 셋째 요청 |
-| --- | --- | --- | --- |
-| `start-demo.cmd` | 317ms / 290ms | 43.5초 | 1.1초, 1.9초 |
-| `start-demo.sh` | 312ms / 524ms | 44.6초 | 1.5초, 1.6초 |
-
-예열은 동작하지만 첫 요청 검사는 줄지 않았어요. 탐지기 하나에 따로 재 보니 모델을 처음 쓰는 비용은 약 0.15초(작은 글 첫 검사 306ms, 둘째 156ms)뿐이고, 첫 요청이 오래 걸리는 까닭은 Claude Code의 시스템 프롬프트와 도구 설명 등 약 110~120KB를 처음으로 전부 검사하기 때문이에요(3KB 글 40개 검사에 약 27초). Final Guard는 한 번 검사한 글의 결과를 기억해서 둘째 요청부터는 빨라요. 전원을 연결한 상태의 값은 아직 재지 못했어요.
+이 PC에서 배터리로 돌렸을 때, 세션의 첫 요청(약 121KB)을 Final Guard가 검사하는 데 약 21초가 걸렸어요(둘째부터는 0.4~0.7초). 런처의 기본 제한 시간(`detectorTimeoutMs` 5000)으로는 첫 요청이 `DETECTOR_TIMEOUT`으로 막히고 다시 시도해도 계속 막혀서(11번, 약 335초) 세션이 진행되지 않았어요. 위 결과는 `PG_DETECTOR_TIMEOUT_MS=60000`을 주고 얻었어요. 훅을 붙이지 않아도 같았으므로(21.1초 대 21.6초) 이 기능 때문이 아니에요. 전원을 연결했을 때는 재지 못했어요. 시연 실행 스크립트는 이 값을 정하지 않아요.
 
 ### 훅을 붙인 채 Mod의 가리기와 복원
 
@@ -180,7 +183,9 @@ Mod는 고치지 않았어요. Claude Code 2.1.291에서 기존 e2e 다섯 개�
 
 ### Final Guard가 요청을 검사한 시간
 
-`start-demo.cmd`로 띄운 값이에요(데모 서버, 훅, 예열 포함). 한 줄이 한 번의 실행이에요.
+> 아래 값은 Final Guard를 켜고 잰 것이에요. 지금 시연 스크립트는 Final Guard를 끄고 띄워요(위 "시연에서는 Final Guard를 꺼요").
+
+`start-demo.cmd`로 띄운 값이에요(데모 서버, 훅 포함. 이때 스크립트에는 제한 시간 60초와 탐지기 예열이 있었고, 지금은 둘 다 뺐어요). 한 줄이 한 번의 실행이에요.
 
 | | 첫 요청 (110~118KB) | 둘째 | 셋째 | 넷째 |
 | --- | --- | --- | --- | --- |
@@ -227,55 +232,6 @@ Mod는 고치지 않았어요. Claude Code 2.1.291에서 기존 e2e 다섯 개�
 ### 테스트
 
 `demo/presentation`에서: `tests/detector` 273개, `tests/eval` 36개, `tests/demo-ui` python 48개와 node 17개, `npm test` 228개 통과. Claude Code 2.1.291에서 기존 e2e 다섯 개(gaps 25, contexts 45, restore_history 50, secret_dump 21, fail_closed 21개 항목) 통과. Mod는 고치지 않았어요.
-
-## 확인 결과 3: 실제 로그인 환경, 실제 API (2026-12-11, `demo/presentation`)
-
-조건: 격리 폴더가 아니라 실제 로그인 환경, 대화형, `start-demo.cmd`(도구 목록 고정), Claude Code 2.1.291, 모델 opus-5.5, 권한 모드는 사용자 설정대로 자동, 전원 연결(충전 멈춤, 76%), gitleaks 켬. 모델이 받은 글을 화면과 견주려고 Final Guard와 실제 API 사이에 요청을 그대로 넘기는 로컬 통과 기록기를 하나 뒀어요(`PG_UPSTREAM_BASE_URL`). 응답은 실제 API가 준 것이에요.
-
-**요약: 첫 요청은 두 모드 모두 통과해요. "안녕" 한 마디도 두 모드 모두 통과해요. 하지만 시연 프롬프트는 끝까지 가지 못할 때가 있어요.** 규칙만 모드는 3번 중 2번 답까지 갔고, ML+Verifier 모드는 3번 모두 파일을 읽은 직후 막혔어요. 막힌 것은 모두 오탐이었고 가려진 값이 API로 간 것은 모든 실행에서 0건이에요.
-
-### 규칙만 (도구: Read, Bash, Grep, Glob, Edit, Write)
-
-| 실행 | 요청 크기 | Final Guard 검사 시간 | 결과 |
-| --- | --- | --- | --- |
-| 1 | 36.5 → 40.1 → 43.5KB | 57ms, 172ms, 44ms(막힘) | 세 파일을 읽음. 모델이 값을 견주려고 짠 Bash 명령이 실린 셋째 요청이 `PASSWORD` 4개로 막혀 답 없이 끝남 |
-| 2 | 36.5 → 39.2 → 42.7KB | 66ms, 36ms, 45ms | 세 파일을 읽고 답함. 중간에 자동 모드 분류기 요청(143KB)이 `PASSWORD,SECRET` 5개로 막혀 Bash는 실행되지 않음 |
-| 3 | 36.5 → 39.2 → 42.7KB | 65ms, 112ms, 66ms | 2와 같음 |
-
-- 화면의 자리표시자와 모델이 받은 자리표시자는 모델까지 간 이벤트 모두에서 같았어요(실행 2·3에서 4개 중 4개).
-- 화면의 "실제 판정"은 실행 2·3에서 4개 중 3개가 감사 기록과 같았어요. 마지막 `Read` 이벤트가 화면에는 "차단"으로 나왔는데, 그 이벤트를 실은 요청은 통과했고 그 뒤의 분류기 요청이 막힌 것이에요(화면은 이벤트 뒤의 요청 중 하나라도 막히면 차단으로 보여 줘요).
-- **Bash를 뺀 목록(`PG_DEMO_TOOLS=Read,Grep,Glob`)으로는 1번 돌려 끝까지 갔어요**: 요청 31.0 → 33.6KB, 검사 57ms, 135ms, 차단 0, 자리표시자 4개 중 4개 같음, 실제 판정 4개 중 4개 같음.
-
-### ML+Verifier (같은 도구 목록)
-
-| 실행 | 첫 요청 (36.5KB) | 둘째 요청 (39.2KB) | 결과 |
-| --- | --- | --- | --- |
-| 1 | 19.0초, 통과 | 4.1초, `SECRET` 6개로 막힘 | 세 파일의 결과가 실린 요청이 막혀 답 없이 끝남 |
-| 2 | 17.0초, 통과 | 3.8초, `SECRET` 6개로 막힘 | 같음 |
-| 3 | 16.8초, 통과 | 3.6초, `SECRET` 4개로 막힘 | 같음 |
-
-- 셋째 요청은 없어요(둘째에서 끝남). 첫 요청 검사 시간은 요청이 36.5KB로 줄어 17~19초였어요(도구를 고정하기 전 337KB에서는 127초).
-- 화면의 "실제 판정"은 4개 중 2개만 감사 기록과 같았어요. 파일 세 개의 결과는 한 요청에 실려 막혔는데 화면은 앞의 두 이벤트를 "통과"로 보여 줬어요. 제목을 만드는 작은 요청의 검사가 ML 때문에 늦게 끝나, 화면이 그 요청의 판정을 두 이벤트에 붙인 것으로 보여요(화면은 감사 기록의 시각으로만 짝을 지어요).
-
-### "안녕" 한 마디
-
-| 모드 | 요청 | 검사 시간 | 결과 |
-| --- | --- | --- | --- |
-| 규칙만 | 36.4KB | 65ms | 통과, 모델이 답함 |
-| ML+Verifier | 36.4KB | 18.3초 | 통과, 모델이 답함 |
-
-### 새로 드러난 오탐 세 가지 (고치지 않음)
-
-모두 격리 폴더와 모의 모델로 돌리는 테스트에는 없는 글이에요. 값은 아니고 모양만 적어요.
-
-| 모드 | 어디서 | 탐지기 · 규칙 | 왜 테스트에 없었나 |
-| --- | --- | --- | --- |
-| ML+Verifier | 실제 API가 주는 도구 호출 ID(`tool_use.id`, `tool_result.tool_use_id`, base64 모양 30자) | ml-span, 강한 후보(Verifier를 거치지 않음) | 모의 모델의 ID는 짧은 낱말이었어요 |
-| 규칙만 | 자동 모드 분류기 요청의 시스템 프롬프트(Claude Code 자체의 글, 137,562자) 다섯 군데 | shell-aware `function_argument` 1, credsweeper `Secret`/`Credential` 4 | 테스트는 `-p`와 격리 설정이라 분류기 요청이 없어요 |
-| 규칙만 | 모델이 짠 Bash 명령 속 파이썬 코드(정규식으로 값을 꺼내 견주는 줄) 네 군데 | promptguard-rules `secret-assignment` 2, `url-credential` 1, credsweeper `Password` 1 | 모의 모델은 `Read`만 불러요 |
-
-- 도구 호출 ID는 도구를 한 번이라도 쓰면 다음 요청에 반드시 실려요. 그래서 ML+Verifier 모드는 실제 API에서 도구를 쓰는 턴을 끝낼 수 없어요. 시연 쪽 설정으로는 피할 수 없고 탐지기나 Final Guard를 고쳐야 해요.
-- 분류기 요청은 권한 모드가 자동일 때 Bash 같은 도구를 쓰면 나가요. 막히면 Claude Code는 그 도구를 실행하지 않고 계속해요.
 
 ## 한계
 

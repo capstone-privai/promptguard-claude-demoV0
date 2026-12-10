@@ -27,7 +27,8 @@ function guardReason(G) {
 }
 
 /* ---------- 실제 탐지기 결과 → 순서도 모델 ----------
- * G: 세션 이벤트일 때만. Final Guard의 실제 판정(/api/live/events의 guards), 아직 요청 전이면 { wait: true }. */
+ * G: 세션 이벤트일 때만. Final Guard의 실제 판정(/api/live/events의 guards), 아직 요청 전이면 { wait: true },
+ *    시연 설정으로 Final Guard를 끈 세션이면 { off: true }. */
 function liveModel(text, R, G) {
   var st = R.status, scan = R.scan, policy = st.candidate_policy, ver = st.verifier;
   var mods = [];
@@ -135,10 +136,13 @@ function liveModel(text, R, G) {
   var real = null, pending = false;
   if (G) {
     pending = !!G.wait;
-    real = G.wait ? S('off', '요청 전', '이 이벤트 뒤에 나간 요청이 아직 없어요')
+    // Final Guard를 끈 세션: 판정이 없어요. 켜진 것처럼 보이지 않게 "꺼짐"으로 적고, 막힌 것으로 치지 않아요.
+    real = G.off ? S('off', '꺼짐', '시연 설정으로 Final Guard를 껐어요')
+      : G.wait ? S('off', '요청 전', '이 이벤트 뒤에 나간 요청이 아직 없어요')
       : G.decision === 'block' ? S('drop', '차단', guardReason(G))
       : S('pass', '통과', G.requests > 1 ? '요청 ' + G.requests + '개 모두 통과' : '요청이 모델 서버로 갔어요');
-    if (!G.wait) blocked = G.decision === 'block';
+    if (G.off) blocked = false;
+    else if (!G.wait) blocked = G.decision === 'block';
   }
   var declined = Object.keys(scan.filtered || {}).map(function (k) { return (FILTER_KO[k] || k) + ' ' + scan.filtered[k] + '개'; });
   var activeN = mods.filter(function (m) { return m.status === 'active'; }).length;
@@ -414,7 +418,7 @@ function recompute() {
     // 세션 이벤트: 서버가 세션 순서대로 검사해 둔 결과를 써요(번호가 이벤트를 넘어 이어져요).
     var e = evById(state.ev), line = state.model && !state.model.wait ? state.model.statusLine : '실제 탐지기 연결됨';
     // 감사 기록을 읽을 수 있을 때만 실제 판정 칸이 생겨요(live.audit). 아직 요청 전이면 { wait: true }.
-    if (e && e.R && e.R.ok) state.model = liveModel(text, e.R, live.audit ? (e.g || { wait: true }) : null);
+    if (e && e.R && e.R.ok) state.model = liveModel(text, e.R, live.guardOff ? { off: true } : live.audit ? (e.g || { wait: true }) : null);
     else state.model = { mode: 'live', statusLine: line, wait: e && e.R ? '이 이벤트는 검사하지 못했어요 (' + e.R.error + ')' : '검사 중이에요. 끝나면 가려진 텍스트가 여기에 나와요.' };
     render(); return;
   }
@@ -442,7 +446,7 @@ function schedule() { clearTimeout(timer); timer = setTimeout(recompute, state.l
 /* ---------- 세션 연결 (데모 전용) ----------
  * start-demo로 띄운 시연 세션의 프롬프트와 도구 출력이 서버에 오면 목록에 올리고, "최신 따라가기"가 켜져 있으면
  * 바로 원문 칸에 띄워요. 검사는 서버가 받은 순서대로 해서 placeholder 번호가 세션처럼 이어져요. */
-var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false, audit: false };
+var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false, audit: false, guardOff: false };
 window.pgLiveTimings = {};
 // 이벤트 번호 → 화면이 보여 주는 Final Guard 실제 판정(확인용). 값은 없고 판정, 이유, 종류, 개수뿐이에요.
 window.pgLiveGuards = {};
@@ -504,6 +508,7 @@ function pollLive() {
     // Final Guard의 실제 판정은 이벤트보다 늦게 정해져요. 매번 전부 받아 달라진 것만 반영해요.
     var guards = B.guards || {}, shownChanged = false;
     if (live.audit !== !!B.guard_audit) { live.audit = !!B.guard_audit; changed = true; shownChanged = state.ev != null; }
+    if (live.guardOff !== (B.final_guard === 'off')) { live.guardOff = B.final_guard === 'off'; changed = true; shownChanged = state.ev != null; }
     live.events.forEach(function (e) {
       var g = guards[e.id] || null;
       if (JSON.stringify(g) === JSON.stringify(e.g || null)) return;
@@ -565,8 +570,9 @@ document.addEventListener('DOMContentLoaded', function () {
   var probe = location.protocol.indexOf('http') === 0 ? fetch('/api/status').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null);
   probe.then(function (st) {
     state.live = st && st.ok ? st : null;
-    // --examples-only로 띄운 서버: 세션과 연결되지 않는 화면이라는 것을 맨 위에 적어요.
-    $('examplesOnly').hidden = !(st && st.ok && st.examples_only);
+    // 시연 설정으로 Final Guard를 끈 세션의 화면: 맨 위에 그렇게 적어요.
+    $('guardOff').hidden = !(st && st.ok && st.final_guard === 'off');
+    live.guardOff = !!(st && st.ok && st.final_guard === 'off');
     recompute();
     if (st && st.ok && st.live) startLive();
   });
