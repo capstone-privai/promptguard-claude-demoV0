@@ -12,8 +12,8 @@
   (start-demo)가 임의 토큰을 만들어 넘기고, 시연 세션의 훅(src/demo-ui/live-hook)이 프롬프트와 도구 출력 원문을
   보내면 화면에 바로 띄워요. 원문은 메모리에 최근 50개만 두고 파일이나 로그에 쓰지 않아요. 합성 프로젝트
   (sample-protected-project)에서만 쓰세요.
-- --examples-only: 예시 버튼 전용 서버예요. 토큰이 있어도 /api/live/* 가 생기지 않고, 화면 맨 위에 "예시 전용 · 세션과 연결 안 됨"이 나와요.
-  시연 세션은 규칙만으로 띄우고(start-demo --rules-only --examples) ML과 Verifier는 이 화면으로 보여 줘요.
+- PG_DEMO_FINAL_GUARD=off (시연 실행 스크립트의 기본값): 세션의 요청이 Final Guard를 거치지 않아요. 서버는 감사 기록을
+  읽지 않고 /api/status와 /api/live/events에 final_guard="off"를 실어요. 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)"이 나와요.
 - 세션이 연결되면 Final Guard의 실제 판정도 보여 줘요: 런처의 감사 기록(guard-audit.jsonl, 원문 없음)을 읽기만 해요.
 """
 
@@ -75,8 +75,8 @@ LIVE_TOKEN = ""
 LIVE_WORKER: threading.Thread | None = None
 # Final Guard의 감사 기록을 따라 읽는 것. 세션 연결이 켜져 있고 읽을 자리를 알 때만 있어요.
 GUARD_AUDIT: live.GuardAudit | None = None
-# --examples-only: 예시 버튼만 보여 주는 서버예요. 토큰이 있어도 세션 연결을 켜지 않고, 화면 맨 위에 그렇게 적어요.
-EXAMPLES_ONLY = False
+# 시연 설정(PG_DEMO_FINAL_GUARD=off)으로 세션의 Final Guard를 껐을 때 True. 감사 기록을 읽지 않고, 화면에 꺼졌다고 적어요.
+FINAL_GUARD_OFF = False
 
 
 def find_home(arg: str | None) -> Path:
@@ -150,12 +150,20 @@ def guard_audit_file(home: Path, env: dict[str, str] | None = None) -> Path:
     return (path if path.is_absolute() else home / path) / "guard-audit.jsonl"
 
 
+def final_guard_off(environ: Any = None) -> bool:
+    """시연 실행 스크립트의 스위치. 값이 정확히 off일 때만 꺼진 것으로 봐요."""
+    return str((os.environ if environ is None else environ).get("PG_DEMO_FINAL_GUARD", "")).strip().lower() == "off"
+
+
 def guard_state() -> dict[str, Any]:
-    """들고 있는 이벤트마다 Final Guard의 실제 판정(없으면 None). 판정 필드만 있고 글은 없어요."""
+    """들고 있는 이벤트마다 Final Guard의 실제 판정(없으면 None). 판정 필드만 있고 글은 없어요.
+
+    Final Guard를 끈 세션이면 판정이 없어요. final_guard가 "off"라서 화면이 판정 칸에 "꺼짐"을 적어요."""
+    switch = "off" if FINAL_GUARD_OFF else "on"
     if LIVE is None or GUARD_AUDIT is None:
-        return {"guard_audit": False, "guards": {}}
+        return {"final_guard": switch, "guard_audit": False, "guards": {}}
     verdicts = live.guard_verdicts(LIVE.times(), GUARD_AUDIT.poll())
-    return {"guard_audit": True, "guards": {str(event_id): verdict for event_id, verdict in verdicts.items()}}
+    return {"final_guard": switch, "guard_audit": True, "guards": {str(event_id): verdict for event_id, verdict in verdicts.items()}}
 
 
 def _weights_ok(folder: Path) -> bool:
@@ -211,7 +219,7 @@ def status() -> dict[str, Any]:
         "filter_settings": desc.get("filter_settings", {}),
         "modules": modules(),
         "live": LIVE is not None,
-        "examples_only": EXAMPLES_ONLY,
+        "final_guard": "off" if FINAL_GUARD_OFF else "on",
     }
 
 
@@ -484,27 +492,26 @@ def live_worker(session: live.LiveSession) -> None:
         session.finish(event, result, round((time.perf_counter() - started) * 1000, 1))
 
 
-def make_server(port: int, token: str | None = None, guard_audit: Path | None = None, examples_only: bool = False) -> ThreadingHTTPServer:
+def make_server(port: int, token: str | None = None, guard_audit: Path | None = None, final_guard_off: bool = False) -> ThreadingHTTPServer:
     """127.0.0.1에만 여는 서버. token이 있을 때만 세션 연결(/api/live/*)을 켜요.
 
-    examples_only면 token이 있어도 세션 연결을 켜지 않아요(시작 스크립트의 환경에는 세션의 토큰이 있어요).
-
-    guard_audit(guard-audit.jsonl의 경로)를 주면 세션 이벤트에 Final Guard의 실제 판정을 붙여요."""
-    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, EXAMPLES_ONLY
+    guard_audit(guard-audit.jsonl의 경로)를 주면 세션 이벤트에 Final Guard의 실제 판정을 붙여요.
+    final_guard_off면 세션의 요청이 Final Guard를 거치지 않으니 감사 기록을 읽지 않아요."""
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF
+    FINAL_GUARD_OFF = bool(final_guard_off)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
-    EXAMPLES_ONLY = examples_only
-    if token and not examples_only:
+    if token:
         LIVE, LIVE_TOKEN = live.LiveSession(), token
-        GUARD_AUDIT = live.GuardAudit(guard_audit) if guard_audit is not None else None
+        GUARD_AUDIT = live.GuardAudit(guard_audit) if guard_audit is not None and not final_guard_off else None
         LIVE_WORKER = threading.Thread(target=live_worker, args=(LIVE,), name="demo-live", daemon=True)
         LIVE_WORKER.start()
     return server
 
 
 def stop_live() -> None:
-    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, EXAMPLES_ONLY
-    EXAMPLES_ONLY = False
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF
+    FINAL_GUARD_OFF = False
     if LIVE is not None:
         LIVE.close()
     if LIVE_WORKER is not None:
@@ -520,7 +527,6 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--rules-only", action="store_true", help="ML·Verifier 없이 detector.json 기본값(규칙 모듈만)으로 실행")
-    parser.add_argument("--examples-only", action="store_true", help="예시 버튼 전용. PG_DEMO_TOKEN이 있어도 세션과 연결하지 않아요")
     args = parser.parse_args()
     if not args.rules_only:
         for key, value in DEMO_DEFAULTS.items():
@@ -532,9 +538,12 @@ def main() -> None:
     print(f"candidate_policy={st['candidate_policy']}  verifier={'on' if st['verifier'] else 'off'}", flush=True)
     for m in st["modules"]:
         print(f"  {m['name']:<18} {m['status']:<9} {m['reason']}", flush=True)
-    token = None if args.examples_only else os.environ.get("PG_DEMO_TOKEN") or None
-    server = make_server(args.port, token=token, guard_audit=guard_audit_file(home) if token else None, examples_only=args.examples_only)
-    print("세션 연결: " + ("켜짐 (시연 세션의 프롬프트와 도구 출력을 받아요. 합성 프로젝트 전용)" if LIVE is not None else "꺼짐 (예시 전용)" if EXAMPLES_ONLY else "꺼짐"), flush=True)
+    token = os.environ.get("PG_DEMO_TOKEN") or None
+    guard_off = bool(token) and final_guard_off()
+    server = make_server(args.port, token=token, guard_audit=guard_audit_file(home) if token else None, final_guard_off=guard_off)
+    print("세션 연결: " + ("켜짐 (시연 세션의 프롬프트와 도구 출력을 받아요. 합성 프로젝트 전용)" if LIVE is not None else "꺼짐"), flush=True)
+    if FINAL_GUARD_OFF:
+        print("Final Guard 꺼짐 (시연 설정): 이 세션의 요청은 Final Guard를 거치지 않아요. 실제 판정 칸에는 \"꺼짐\"이 나와요.", flush=True)
     if GUARD_AUDIT is not None:
         print(f"Final Guard 실제 판정: {GUARD_AUDIT.path} 에 새로 쓰이는 줄을 읽어요 (원문은 없는 파일이에요)", flush=True)
     url = f"http://127.0.0.1:{args.port}/"

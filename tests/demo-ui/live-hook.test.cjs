@@ -4,8 +4,10 @@
 
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
+const fs = require('node:fs')
 const http = require('node:http')
 const net = require('node:net')
+const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 
@@ -155,14 +157,44 @@ test('input that is not JSON ends quietly', async () => {
 })
 
 // The helpers the start scripts call.
-function runSettings(args) {
+function runSettings(args, env = {}) {
   return new Promise(resolve => {
-    const child = spawn(process.execPath, [path.join(ROOT, 'src/demo-ui/live-hook/settings.cjs'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [path.join(ROOT, 'src/demo-ui/live-hook/settings.cjs'), ...args], { env: { ...process.env, PG_UPSTREAM_BASE_URL: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', d => { out += d })
     child.on('close', code => resolve({ code, out }))
   })
 }
+
+// The demo's Final Guard switch: with it off, the settings file points Claude Code at the address the Guard itself
+// would have forwarded to. The launcher is not changed; without the switch the file has no env at all.
+test('the settings file leaves the Final Guard in the path unless it is told to turn it off', () => {
+  const on = buildSettings({ url: 'http://127.0.0.1:8787', send: 'x' })
+  assert.equal(on.env, undefined)
+  const off = buildSettings({ url: 'http://127.0.0.1:8787', send: 'x', apiUrl: 'https://api.anthropic.com' })
+  assert.deepEqual(off.env, { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' })
+  assert.deepEqual(off.hooks, on.hooks)
+  for (const bad of ['ftp://api.example.test', 'https://user:pw@api.example.test', 'not a url']) {
+    assert.throws(() => buildSettings({ url: 'http://127.0.0.1:8787', send: 'x', apiUrl: bad }), /upstream/)
+  }
+})
+
+test('--final-guard off writes the upstream of the product config, or PG_UPSTREAM_BASE_URL; anything else writes none', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-guard-off-'))
+  const file = name => path.join(dir, name)
+  const written = name => JSON.parse(fs.readFileSync(file(name), 'utf8'))
+  const base = ['--url', 'http://127.0.0.1:8787']
+  assert.equal((await runSettings([...base, '--out', file('off.json'), '--final-guard', 'off'])).code, 0)
+  assert.deepEqual(written('off.json').env, { ANTHROPIC_BASE_URL: require(path.join(ROOT, 'promptguard.config.json')).upstreamBaseUrl })
+  assert.equal((await runSettings([...base, '--out', file('env.json'), '--final-guard', 'OFF'], { PG_UPSTREAM_BASE_URL: 'http://127.0.0.1:18555' })).code, 0)
+  assert.deepEqual(written('env.json').env, { ANTHROPIC_BASE_URL: 'http://127.0.0.1:18555' })
+  for (const [name, extra] of [['on.json', ['--final-guard', 'on']], ['none.json', []], ['other.json', ['--final-guard', '0']]]) {
+    assert.equal((await runSettings([...base, '--out', file(name), ...extra])).code, 0)
+    assert.equal(written(name).env, undefined, name)
+  }
+  assert.equal((await runSettings([...base, '--out', file('bad.json'), '--final-guard', 'off'], { PG_UPSTREAM_BASE_URL: 'ftp://api.example.test' })).code, 2)
+  assert.equal(fs.existsSync(file('bad.json')), false)
+})
 
 test('--new-token prints a fresh random token each time', async () => {
   const [a, b] = [await runSettings(['--new-token']), await runSettings(['--new-token'])]

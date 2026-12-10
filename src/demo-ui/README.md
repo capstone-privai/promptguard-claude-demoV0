@@ -38,9 +38,7 @@
 
 세션을 띄우는 `start-demo.cmd`와 `start-demo.sh`는 `DISABLE_AUTOUPDATER=1`도 줘요. Claude Code 자동 업데이트가 고정해 둔 엔진(2.1.291)의 `claude.exe`를 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해 실행 파일이 사라진 일이 있었기 때문이에요. 이미 정해 둔 값이 있으면 그대로 둬요.
 
-시연 세션은 도구 목록을 고정해 띄워요: `--strict-mcp-config --tools "Read,Grep,Glob"`. 실제 로그인 환경에서는 Claude Code가 요청에 싣는 내장 도구 설명(`PowerShell`, `Artifact`)과 계정에 연결된 커넥터의 도구 설명에서 Final Guard가 오탐을 내 첫 요청부터 막기 때문이에요. 도구 설명은 Mod 훅이 닿지 않는 자리라 Mod가 가릴 수도 없어요. Final Guard는 그대로 모든 글을 검사하고, 시연에 쓰지 않는 도구 정의를 요청에 싣지 않을 뿐이에요. Bash는 뺐어요. 모델이 명령을 직접 짜면 그 코드와 자동 모드 분류기 요청에서도 오탐이 나기 때문이에요. 목록은 `PG_DEMO_TOOLS`로 바꿀 수 있어요.
-
-**시연 구성: 세션은 규칙만, ML과 Verifier는 예시 화면으로.** ML+Verifier는 실제 API에서 도구 호출 ID 오탐으로 도구를 쓰는 턴이 막혀요(API가 주는 `toolu_…` ID를 ml-span이 SECRET으로 잡아요). 그래서 시연 세션은 `start-demo.cmd --rules-only --examples`(macOS/Linux는 `./start-demo.sh --rules-only --examples`)로 띄워요. 8787 화면은 세션과 연결된 규칙만 화면이고, 8788 화면은 ML+Verifier로 예시 버튼만 보여 주는 화면이에요. 8788 화면 맨 위에는 "예시 전용 · 세션과 연결 안 됨"이 나와요. 이 서버는 `--examples-only`로 떠서 세션의 토큰이 있어도 세션 연결(`/api/live/*`)이 생기지 않아요. 포트는 `PG_DEMO_EXAMPLES_PORT`로 바꿔요.
+시연 세션은 **Final Guard를 끄고** 띄워요. 실제 로그인 환경에서는 Mod의 훅이 닿지 않는 글(내장 도구와 커넥터의 도구 설명, API가 주는 도구 호출 ID, Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요청을 막아 세션이 끝까지 가지 못하기 때문이에요. `start-demo.cmd`와 `start-demo.sh`로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. Mod의 가리기는 그대로예요. 꺼진 세션에서는 터미널에 한 줄로 알리고, 데모 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)"이 나오고, "실제 판정" 칸은 "꺼짐"으로 나와요. Final Guard를 켜고 띄우려면 `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요. 자세한 것은 `docs/DEMO_LIVE_SESSION.md`에 있어요.
 
 다른 번들을 쓰려면 같은 이름의 환경 변수로 덮어써요(`PG_ML_CHECKPOINT`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_CANDIDATE_POLICY`). Mac GPU를 쓰려면 `PG_ML_DEVICE=mps`, 느려서 시간 초과가 나면 `PG_ML_TIMEOUT_SECONDS=10`을 앞에 붙여요.
 

@@ -14,6 +14,12 @@
 //   0.1 to 0.5 s. The server keeps the user_prompt item and drops the rest of the body at once.
 // - Session start and end: command hooks (an HTTP hook does not run at SessionStart).
 // The token is not written here: Claude Code fills $PG_DEMO_TOKEN from the environment when it sends.
+//
+// --final-guard off (the demo's switch, PG_DEMO_FINAL_GUARD in the start scripts): the file also gets
+//   env.ANTHROPIC_BASE_URL = the address the Final Guard itself forwards to (PG_UPSTREAM_BASE_URL, or upstreamBaseUrl
+//   in promptguard.config.json). Claude Code applies a settings file's env over the environment the launcher gave
+//   it, so this one session talks to the API directly and the Guard, still started by the launcher, sees nothing.
+//   The launcher and the product default (Guard on) are not changed; the Mod masks as before.
 'use strict'
 
 const crypto = require('crypto')
@@ -26,11 +32,12 @@ const { SCAN_TOOL, target } = require('./send.cjs')
 const TOOLS = 'Read|Bash|PowerShell|Grep|Glob|WebFetch|WebSearch|Task|Agent|NotebookRead'
 const HTTP_TIMEOUT_SECONDS = 0.3
 
-function buildSettings({ url, send }) {
+function buildSettings({ url, send, apiUrl }) {
   const base = target(url)
   if (!base) throw new Error('the demo server must be http://127.0.0.1:<port> or http://localhost:<port>')
   const command = { type: 'command', command: `node "${String(send).replace(/\\/g, '/')}"`, timeout: 5 }
   return {
+    ...(apiUrl === undefined ? {} : { env: { ANTHROPIC_BASE_URL: upstream(apiUrl) } }),
     hooks: {
       PreToolUse: [{ matcher: SCAN_TOOL, hooks: [{ type: 'http', url: `${base.origin}/api/live/hook`, timeout: HTTP_TIMEOUT_SECONDS, headers: { 'X-PG-Demo-Token': '$PG_DEMO_TOKEN' }, allowedEnvVars: ['PG_DEMO_TOKEN'] }] }],
       PostToolUse: [{ matcher: TOOLS, hooks: [command] }],
@@ -38,6 +45,14 @@ function buildSettings({ url, send }) {
       SessionEnd: [{ hooks: [command] }],
     },
   }
+}
+
+// The address a Guard-less session talks to: http(s), no credentials, no path beyond the origin's own.
+function upstream(value) {
+  let parsed = null
+  try { parsed = new URL(String(value)) } catch { /* not a URL */ }
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw new Error('the upstream address must be an http(s) URL without credentials')
+  return String(value).replace(/\/+$/, '')
 }
 
 // Waits until the demo server answers /api/status: 0 when it does, 1 when the seconds run out.
@@ -64,8 +79,10 @@ function main(args) {
   const option = name => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined }
   const url = option('--url') || process.env.PG_DEMO_URL
   const out = option('--out')
-  if (!url || !out) { console.error('usage: settings.cjs --url http://127.0.0.1:PORT --out FILE'); process.exit(2) }
-  const text = `${JSON.stringify(buildSettings({ url, send: path.join(__dirname, 'send.cjs') }), null, 2)}\n`
+  if (!url || !out) { console.error('usage: settings.cjs --url http://127.0.0.1:PORT --out FILE [--final-guard off]'); process.exit(2) }
+  const guardOff = String(option('--final-guard') || '').trim().toLowerCase() === 'off'
+  const apiUrl = guardOff ? process.env.PG_UPSTREAM_BASE_URL || require(path.join(__dirname, '../../../promptguard.config.json')).upstreamBaseUrl : undefined
+  const text = `${JSON.stringify(buildSettings({ url, send: path.join(__dirname, 'send.cjs'), apiUrl }), null, 2)}\n`
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
   fs.writeFileSync(out, text)
 }

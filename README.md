@@ -559,4 +559,4 @@ start-demo.cmd         # Windows
 
 데모 화면과 `promptguard run` 세션을 같은 탐지기 설정으로 함께 띄워요. 세션에서 프롬프트를 보내거나 도구가 실행되면 가리기 전 원문이 화면에 자동으로 뜨고 바로 검사돼요(`--rules-only`를 주면 둘 다 규칙 모듈만). **합성 프로젝트(`sample-protected-project`) 전용이에요.** 원문을 화면에 띄우는 기능이라 실제 프로젝트에서는 쓰지 마세요. 기본은 꺼져 있고 이 스크립트로 띄울 때만 켜져요. [동작 방식과 확인 결과](docs/DEMO_LIVE_SESSION.md)
 
-시연 세션은 도구 목록을 고정해 띄워요: `--strict-mcp-config --tools "Read,Grep,Glob"`. 실제 로그인 환경에서는 Claude Code가 요청에 싣는 내장 도구 설명(`PowerShell`, `Artifact`)과 계정에 연결된 커넥터의 도구 설명에서 Final Guard가 오탐을 내 첫 요청부터 막기 때문이에요. 도구 설명은 Mod 훅이 닿지 않는 자리라 Mod가 가릴 수도 없어요. Final Guard는 그대로 모든 글을 검사하고, 시연에 쓰지 않는 도구 정의를 요청에 싣지 않을 뿐이에요. Bash는 뺐어요. 모델이 명령을 직접 짜면 그 코드와 자동 모드 분류기 요청에서도 오탐이 나기 때문이에요. 목록은 `PG_DEMO_TOOLS`로 바꿀 수 있어요.
+시연 세션은 **Final Guard를 끄고** 띄워요. 실제 로그인 환경에서는 Mod의 훅이 닿지 않는 글(내장 도구와 커넥터의 도구 설명, API가 주는 도구 호출 ID, Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요청을 막아 세션이 끝까지 가지 못하기 때문이에요. `start-demo.cmd`와 `start-demo.sh`로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. Mod의 가리기는 그대로예요. 꺼진 세션에서는 터미널에 한 줄로 알리고, 데모 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)"이 나오고, "실제 판정" 칸은 "꺼짐"으로 나와요. Final Guard를 켜고 띄우려면 `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요. 자세한 것은 `docs/DEMO_LIVE_SESSION.md`에 있어요.

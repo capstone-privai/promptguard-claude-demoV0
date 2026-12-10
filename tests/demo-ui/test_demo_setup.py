@@ -63,22 +63,6 @@ class Defaults(unittest.TestCase):
         self.assertIn('export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"', read("start-demo.sh"))
         self.assertIn("DISABLE_AUTOUPDATER", read("src/demo-ui/README.md"))
 
-    def test_the_session_scripts_start_claude_code_with_a_fixed_tool_list(self):
-        # With the real login, Claude Code's own tool descriptions (PowerShell, Artifact) and a connector's made the
-        # Final Guard stop the first request: false positives in text no Mod hook reaches. The demo sends only the
-        # tools it uses and only the launcher's MCP server. The options sit before --settings, so a prompt given
-        # on the command line is not read as one more tool name.
-        tools = "Read,Grep,Glob"
-        cmd, sh = read("start-demo.cmd"), read("start-demo.sh")
-        self.assertIn(f'if not defined PG_DEMO_TOOLS set "PG_DEMO_TOOLS={tools}"', cmd)
-        self.assertIn('run -- --strict-mcp-config --tools "%PG_DEMO_TOOLS%" --settings "%HOOKS%"%REST%', cmd)
-        self.assertIn(f'PG_DEMO_TOOLS="${{PG_DEMO_TOOLS:-{tools}}}"', sh)
-        self.assertIn('run -- --strict-mcp-config --tools "$PG_DEMO_TOOLS" --settings "$HOOKS" "$@"', sh)
-        for name in ("src/demo-ui/README.md", "docs/DEMO_LIVE_SESSION.md", "README.md"):
-            text = read(name)
-            self.assertIn("--strict-mcp-config", text, name)
-            self.assertIn(f'--tools "{tools}"', text, name)
-
     def test_cmd_files_keep_crlf(self):
         for name in ("start-demo.cmd", "start-demo-ui.cmd"):
             data = (ROOT / name).read_bytes()
