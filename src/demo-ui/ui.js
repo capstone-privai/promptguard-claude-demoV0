@@ -149,7 +149,7 @@ function liveModel(text, R, G) {
   var activeN = mods.filter(function (m) { return m.status === 'active'; }).length;
   return {
     mode: 'live', mods: mods, items: items, fg: fg, real: real, pending: pending, realBlocked: !!real && !pending && blocked, blocked: blocked, policy: policy, declined: declined,
-    statusLine: '실제 탐지기 연결됨 · candidate_policy=' + policy + ' · 탐지 모듈 ' + activeN + '/' + mods.length + ' · Verifier ' + (ver ? 'on' : 'off') + ' · ' + R.elapsed_ms + 'ms'
+    statusLine: '실제 탐지기 연결됨 · candidate_policy=' + policy + ' · 탐지 모듈 ' + activeN + '/' + mods.length + ' · Verifier ' + (ver ? 'on' : 'off')
   };
 }
 
@@ -448,13 +448,13 @@ function schedule() { clearTimeout(timer); timer = setTimeout(recompute, state.l
  * start-demo로 띄운 시연 세션의 프롬프트와 도구 출력이 서버에 오면 목록에 올리고, "최신 따라가기"가 켜져 있으면
  * 바로 원문 칸에 띄워요. 검사는 서버가 받은 순서대로 해서 placeholder 번호가 세션처럼 이어져요. */
 var live = { events: [], lastId: 0, epoch: null, follow: true, connected: null, busy: false, audit: false, guardOff: false, guardNotice: false };
+// 걸린 시간은 화면에 적지 않아요. 확인 스크립트가 읽을 수 있게 여기에만 둬요.
 window.pgLiveTimings = {};
 // 이벤트 번호 → 화면이 보여 주는 Final Guard 실제 판정(확인용). 값은 없고 판정, 이유, 종류, 개수뿐이에요.
 window.pgLiveGuards = {};
 function evById(id) { return live.events.filter(function (e) { return e.id === id; })[0] || null; }
 function two(n) { return (n < 10 ? '0' : '') + n; }
 function clock(ms) { var d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
-function fmtMs(ms) { return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's'; }
 function renderLive() {
   $('liveState').textContent = live.connected ? '세션 연결됨' : '대기 중';
   $('liveState').className = 'mode' + (live.connected ? ' live' : '');
@@ -463,11 +463,10 @@ function renderLive() {
   $('liveList').innerHTML = live.events.length ? live.events.map(function (e) {
     var res = !e.R ? '검사 중…' : !e.R.ok ? '검사 실패' : !e.R.scan.ok ? '검사 오류' : '가림 ' + (e.R.placeholders || []).length;
     if (live.audit) res += ' · Guard ' + (!e.g ? '요청 전' : e.g.decision === 'block' ? '차단' : '통과');
-    var time = ' · 화면 ' + fmtMs(e.shownMs) + (e.doneMs != null ? ' · 검사 끝 ' + fmtMs(e.doneMs) : '');
     return '<button type="button" class="ev' + (state.ev === e.id ? ' on' : '') + '" data-ev="' + e.id + '"' + (state.ev === e.id ? ' aria-current="true"' : '') + '>' +
       (e.seen ? '' : '<i class="new" title="아직 안 본 이벤트"></i>') +
       '<span class="meta mono">' + clock(e.received_ms) + '</span><span class="kind' + (e.kind === 'prompt' ? '' : ' tool') + '">' + (e.kind === 'prompt' ? '프롬프트' : '도구 출력') + '</span>' +
-      '<span class="t">' + esc(e.title) + '</span><span class="meta">' + e.text.length.toLocaleString() + '자 · ' + res + time + '</span></button>';
+      '<span class="t">' + esc(e.title) + '</span><span class="meta">' + e.text.length.toLocaleString() + '자 · ' + res + '</span></button>';
   }).join('') : '<p class="empty" style="padding:8px 0">시연 세션에서 프롬프트를 보내거나 도구가 실행되면 여기에 떠요.</p>';
 }
 function selectEvent(id) {
