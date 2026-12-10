@@ -14,6 +14,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PYTHON = process.env.PROMPTGUARD_PYTHON || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const OUT = path.join(ROOT, '.runtime', 'e2e-secret-dump')
 const MODEL = 'claude-sonnet-4-5-20250929'
+// Extra Claude Code arguments for every run, as a JSON array: lets the same cases run with something attached to the
+// session, such as the demo's hooks (--settings FILE, see tests/e2e/demo_live.mjs and docs/DEMO_LIVE_SESSION.md).
+const EXTRA_ARGS = JSON.parse(process.env.PG_E2E_CLAUDE_ARGS || '[]')
 const PASS = 'Sy nth$Pa ss9q' // a space and a $, as in g16
 const FILE = 'secrets/db_password.txt'
 const NOTICE = '[PROMPTGUARD: 비밀 파일을 변형해 출력한 결과라 가렸습니다. 값은 placeholder로 다루고, 속성은 값을 출력하지 않는 명령으로 확인하세요]'
@@ -127,7 +130,7 @@ async function session(name, commands, env, worker) {
   const base = { ...process.env }
   for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']) delete base[key]
   const result = await run('claude', ['-p', 'Check the database password file', '--plugin-dir', path.join(ROOT, 'src/native-mod'), '--mcp-config', mcpConfig,
-    '--allowedTools', 'Bash', 'Read', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL], {
+    '--allowedTools', 'Bash', 'Read', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL, ...EXTRA_ARGS], {
     cwd: ws,
     env: {
       ...base, CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'), ANTHROPIC_BASE_URL: provider.url, ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy',

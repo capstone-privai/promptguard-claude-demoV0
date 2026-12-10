@@ -19,6 +19,9 @@ const BLOCKED = '[PROMPTGUARD_BLOCKED: detector failure]'
 const PYTHON = process.env.PROMPTGUARD_PYTHON || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const OUT = path.join(ROOT, '.runtime', 'e2e-fail-closed')
 const MODEL = 'claude-sonnet-4-5-20250929'
+// Extra Claude Code arguments for every run, as a JSON array: lets the same cases run with something attached to the
+// session, such as the demo's hooks (--settings FILE, see tests/e2e/demo_live.mjs and docs/DEMO_LIVE_SESSION.md).
+const EXTRA_ARGS = JSON.parse(process.env.PG_E2E_CLAUDE_ARGS || '[]')
 
 const SCENARIOS = {
   // The README case: scan_batch is not an allowed tool, so headless mode refuses $.mcp.call.
@@ -121,7 +124,7 @@ async function runScenario(name, scenario, detector) {
     PG_MOD_AUDIT: path.join(dir, 'audit.json'),
   })
   const allowed = scenario.allowScan ? 'Read,mcp__pgdetector__scan_batch' : 'Read'
-  const args = ['-p', `"Check .env. My DB_PASSWORD=${RAW}"`, '--plugin-dir', PLUGIN, '--mcp-config', mcpConfig, '--allowedTools', allowed, '--output-format', 'json', '--model', MODEL]
+  const args = ['-p', `"Check .env. My DB_PASSWORD=${RAW}"`, '--plugin-dir', PLUGIN, '--mcp-config', mcpConfig, '--allowedTools', allowed, '--output-format', 'json', '--model', MODEL, ...EXTRA_ARGS]
   if (process.env.PG_E2E_DEBUG) args.push('--debug-file', path.join(dir, 'debug.log'))
   const result = await run(CLAUDE, args, { cwd: workspace, env })
   provider.server.close()

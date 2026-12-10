@@ -17,6 +17,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PYTHON = process.env.PROMPTGUARD_PYTHON || path.join(ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const OUT = path.join(ROOT, '.runtime', 'e2e-contexts')
 const MODEL = 'claude-sonnet-4-5-20250929'
+// Extra Claude Code arguments for every run, as a JSON array: lets the same cases run with something attached to the
+// session, such as the demo's hooks (--settings FILE, see tests/e2e/demo_live.mjs and docs/DEMO_LIVE_SESSION.md).
+const EXTRA_ARGS = JSON.parse(process.env.PG_E2E_CLAUDE_ARGS || '[]')
 const SUFFIX = 'q7Lm2Xv9Kp4Rz8Nw'
 const ONLY = process.env.PG_E2E_CONTEXTS ? process.env.PG_E2E_CONTEXTS.split(',') : null
 
@@ -170,7 +173,7 @@ async function session(source, mode, worker) {
   for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']) delete base[key]
   const plugin = mode === 'probe' || mode === 'guard_only' ? path.join(ROOT, 'tests/e2e/probe-mod') : path.join(ROOT, 'src/native-mod')
   const result = await run('claude', ['-p', spec.prompt || 'Do the task', '--plugin-dir', plugin, '--mcp-config', mcpConfig,
-    '--allowedTools', 'Read', 'Skill', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL], {
+    '--allowedTools', 'Read', 'Skill', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL, ...EXTRA_ARGS], {
     cwd: ws,
     env: {
       ...base, CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_BASE_URL: front ? front.url : provider.url, ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy',

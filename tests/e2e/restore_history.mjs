@@ -15,6 +15,9 @@ const OUT = path.join(ROOT, '.runtime', 'e2e-restore')
 const PUBLIC_PREFIX = ['sk', 'live', ''].join('_')
 const PREFIXED_RAW = `${PUBLIC_PREFIX}SYNTHxFAKExVALUExONLYx0001` // synthetic fixture value
 const MODEL = 'claude-sonnet-4-5-20250929'
+// Extra Claude Code arguments for every run, as a JSON array: lets the same cases run with something attached to the
+// session, such as the demo's hooks (--settings FILE, see tests/e2e/demo_live.mjs and docs/DEMO_LIVE_SESSION.md).
+const EXTRA_ARGS = JSON.parse(process.env.PG_E2E_CLAUDE_ARGS || '[]')
 
 const SCENARIOS = {
   // Restored value goes into a file; proves the command really ran with the raw value.
@@ -156,7 +159,7 @@ async function runScenario(name, scenario, detector) {
     ...(scenario.env ?? {}),
   })
   // The detector bridge is an MCP tool; without this grant $.mcp.call is refused.
-  const common = ['--plugin-dir', path.join(ROOT, 'src/native-mod'), '--mcp-config', mcpConfig, '--allowedTools', 'Read', 'Bash', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL]
+  const common = ['--plugin-dir', path.join(ROOT, 'src/native-mod'), '--mcp-config', mcpConfig, '--allowedTools', 'Read', 'Bash', 'mcp__pgdetector__scan_batch', '--output-format', 'json', '--model', MODEL, ...EXTRA_ARGS]
   const first = await run('claude', ['-p', 'Check .env and use the DB password', ...common], { cwd: workspace, env: { ...env, PG_MOD_AUDIT: path.join(dir, 'audit-turn1.json') } })
   const sessionId = JSON.parse(first.stdout || '{}').session_id
   const second = sessionId ? await run('claude', ['-p', 'Anything else?', '--resume', sessionId, ...common], { cwd: workspace, env: { ...env, PG_MOD_AUDIT: path.join(dir, 'audit-turn2.json') } }) : { code: -1 }

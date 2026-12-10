@@ -547,4 +547,15 @@ node src/observability/server.mjs
 start-demo-ui.cmd      # Windows
 ```
 
-`http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-creddata-np-mmbert-base`)과 Verifier(`verifier-creddata-np-mmbert-small`)를 켜므로, 설치(`install.*`)와 함께 옆 폴더의 promptguard-model 모델 파일이 필요해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
+`http://127.0.0.1:8787`이 열려요. 기본으로 ML span 모델(`span-traj-combined-v6-mmbert-base`)과 Verifier(`verifier-traj-combined-v6-mmbert-small`)를 켜요. 이 번들 두 개는 GitHub 모델 저장소에 없어서, 설치(`install.*`)를 마친 뒤 팀 드라이브 `publish-v6` 폴더에서 tar 두 개를 받아 옆 폴더 `promptguard-model\models`에 풀어 둬야 해요(모델 없이 보려면 `--rules-only`). 서버는 로컬에만 열리며 입력을 저장하지 않아요. [자세한 설명](src/demo-ui/README.md)
+
+### 세션 연결 (시연 전용)
+
+```bash
+./start-demo.sh        # macOS / Linux
+start-demo.cmd         # Windows
+```
+
+데모 화면과 `promptguard run` 세션을 같은 탐지기 설정으로 함께 띄워요. 세션에서 프롬프트를 보내거나 도구가 실행되면 가리기 전 원문이 화면에 자동으로 뜨고 바로 검사돼요(`--rules-only`를 주면 둘 다 규칙 모듈만). **합성 프로젝트(`sample-protected-project`) 전용이에요.** 원문을 화면에 띄우는 기능이라 실제 프로젝트에서는 쓰지 마세요. 기본은 꺼져 있고 이 스크립트로 띄울 때만 켜져요. [동작 방식과 확인 결과](docs/DEMO_LIVE_SESSION.md)
+
+시연 세션은 **Final Guard를 끄고** 띄워요. 실제 로그인 환경에서는 Mod의 훅이 닿지 않는 글(내장 도구와 커넥터의 도구 설명, API가 주는 도구 호출 ID, Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요청을 막아 세션이 끝까지 가지 못하기 때문이에요. `start-demo.cmd`와 `start-demo.sh`로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. Mod의 가리기는 그대로예요. 꺼진 세션에서는 터미널에 "Final Guard 꺼짐 (시연 설정)" 한 줄로 알려요. 데모 화면에는 기본으로 따로 표시하지 않아요: Final Guard 테두리에 데모 서버가 계산한 "이 글만 다시 검사한 결과" 칸만 나오고, "실제 판정" 칸은 나오지 않아요(통과나 차단을 지어내지 않아요). 화면에도 표시하려면 `PG_DEMO_GUARD_OFF_NOTICE=on`을 앞에 줘요. 그러면 맨 위에 "Final Guard 꺼짐 (시연 설정)" 띠가 나오고 "실제 판정" 칸이 "꺼짐"으로 나와요. Final Guard를 켜고 띄우려면 `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요. 자세한 것은 `docs/DEMO_LIVE_SESSION.md`에 있어요.
