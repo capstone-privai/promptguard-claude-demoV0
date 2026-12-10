@@ -55,6 +55,9 @@ rem Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요�
 rem 세션에만 적용돼요. 제품 기본값은 그대로 켬이고, Mod의 가리기도 그대로예요. 켜려면 PG_DEMO_FINAL_GUARD=on.
 if not defined PG_DEMO_FINAL_GUARD set "PG_DEMO_FINAL_GUARD=off"
 if /i not "%PG_DEMO_FINAL_GUARD%"=="off" set "PG_DEMO_FINAL_GUARD=on"
+rem 꺼진 세션의 화면 표시(맨 위 띠와 "실제 판정: 꺼짐" 칸): 기본은 숨김이에요. 보이려면 PG_DEMO_GUARD_OFF_NOTICE=on.
+rem 숨겨도 화면이 판정을 지어내지 않아요. 터미널의 "Final Guard 꺼짐" 한 줄은 늘 나와요.
+if not defined PG_DEMO_GUARD_OFF_NOTICE set "PG_DEMO_GUARD_OFF_NOTICE=off"
 if not defined PG_DEMO_PORT set "PG_DEMO_PORT=8787"
 rem PG_DEMO_NO_BROWSER=1 이면 데모 화면을 브라우저로 자동으로 열지 않아요.
 set "SERVER_ARGS=%MODE%"

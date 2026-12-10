@@ -13,7 +13,9 @@
   보내면 화면에 바로 띄워요. 원문은 메모리에 최근 50개만 두고 파일이나 로그에 쓰지 않아요. 합성 프로젝트
   (sample-protected-project)에서만 쓰세요.
 - PG_DEMO_FINAL_GUARD=off (시연 실행 스크립트의 기본값): 세션의 요청이 Final Guard를 거치지 않아요. 서버는 감사 기록을
-  읽지 않고 /api/status와 /api/live/events에 final_guard="off"를 실어요. 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)"이 나와요.
+  읽지 않고 /api/status와 /api/live/events에 final_guard="off"를 실어요. 판정은 싣지 않아요.
+- PG_DEMO_GUARD_OFF_NOTICE=on: 꺼진 세션의 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)" 띠와 "실제 판정: 꺼짐" 칸을 보여 줘요.
+  기본은 숨김이에요. 숨겨도 판정을 지어내지 않아요: 화면에는 이 서버가 계산한 "이 글만 다시 검사한 결과" 칸만 남아요.
 - 세션이 연결되면 Final Guard의 실제 판정도 보여 줘요: 런처의 감사 기록(guard-audit.jsonl, 원문 없음)을 읽기만 해요.
 """
 
@@ -75,8 +77,10 @@ LIVE_TOKEN = ""
 LIVE_WORKER: threading.Thread | None = None
 # Final Guard의 감사 기록을 따라 읽는 것. 세션 연결이 켜져 있고 읽을 자리를 알 때만 있어요.
 GUARD_AUDIT: live.GuardAudit | None = None
-# 시연 설정(PG_DEMO_FINAL_GUARD=off)으로 세션의 Final Guard를 껐을 때 True. 감사 기록을 읽지 않고, 화면에 꺼졌다고 적어요.
+# 시연 설정(PG_DEMO_FINAL_GUARD=off)으로 세션의 Final Guard를 껐을 때 True. 감사 기록을 읽지 않고, 판정을 싣지 않아요.
 FINAL_GUARD_OFF = False
+# 꺼진 세션의 화면에 "꺼짐" 표시(띠와 판정 칸)를 보여 줄지. PG_DEMO_GUARD_OFF_NOTICE=on일 때만 True.
+GUARD_OFF_NOTICE = False
 
 
 def find_home(arg: str | None) -> Path:
@@ -155,15 +159,21 @@ def final_guard_off(environ: Any = None) -> bool:
     return str((os.environ if environ is None else environ).get("PG_DEMO_FINAL_GUARD", "")).strip().lower() == "off"
 
 
+def guard_off_notice(environ: Any = None) -> bool:
+    """꺼진 세션의 화면에 "꺼짐" 표시를 보여 줄지. 값이 정확히 on일 때만 보여 줘요(기본은 숨김)."""
+    return str((os.environ if environ is None else environ).get("PG_DEMO_GUARD_OFF_NOTICE", "")).strip().lower() == "on"
+
+
 def guard_state() -> dict[str, Any]:
     """들고 있는 이벤트마다 Final Guard의 실제 판정(없으면 None). 판정 필드만 있고 글은 없어요.
 
-    Final Guard를 끈 세션이면 판정이 없어요. final_guard가 "off"라서 화면이 판정 칸에 "꺼짐"을 적어요."""
-    switch = "off" if FINAL_GUARD_OFF else "on"
+    Final Guard를 끈 세션이면 판정이 없어요. final_guard는 늘 사실대로 "off"예요. final_guard_notice가 True면 화면이
+    판정 칸에 "꺼짐"을 적고, False면 판정 칸을 아예 그리지 않아요(통과나 차단을 지어내지 않아요)."""
+    state = {"final_guard": "off" if FINAL_GUARD_OFF else "on", "final_guard_notice": FINAL_GUARD_OFF and GUARD_OFF_NOTICE}
     if LIVE is None or GUARD_AUDIT is None:
-        return {"final_guard": switch, "guard_audit": False, "guards": {}}
+        return {**state, "guard_audit": False, "guards": {}}
     verdicts = live.guard_verdicts(LIVE.times(), GUARD_AUDIT.poll())
-    return {"final_guard": switch, "guard_audit": True, "guards": {str(event_id): verdict for event_id, verdict in verdicts.items()}}
+    return {**state, "guard_audit": True, "guards": {str(event_id): verdict for event_id, verdict in verdicts.items()}}
 
 
 def _weights_ok(folder: Path) -> bool:
@@ -220,6 +230,7 @@ def status() -> dict[str, Any]:
         "modules": modules(),
         "live": LIVE is not None,
         "final_guard": "off" if FINAL_GUARD_OFF else "on",
+        "final_guard_notice": FINAL_GUARD_OFF and GUARD_OFF_NOTICE,
     }
 
 
@@ -492,13 +503,16 @@ def live_worker(session: live.LiveSession) -> None:
         session.finish(event, result, round((time.perf_counter() - started) * 1000, 1))
 
 
-def make_server(port: int, token: str | None = None, guard_audit: Path | None = None, final_guard_off: bool = False) -> ThreadingHTTPServer:
+def make_server(port: int, token: str | None = None, guard_audit: Path | None = None, final_guard_off: bool = False,
+                guard_off_notice: bool = False) -> ThreadingHTTPServer:
     """127.0.0.1에만 여는 서버. token이 있을 때만 세션 연결(/api/live/*)을 켜요.
 
     guard_audit(guard-audit.jsonl의 경로)를 주면 세션 이벤트에 Final Guard의 실제 판정을 붙여요.
-    final_guard_off면 세션의 요청이 Final Guard를 거치지 않으니 감사 기록을 읽지 않아요."""
-    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF
+    final_guard_off면 세션의 요청이 Final Guard를 거치지 않으니 감사 기록을 읽지 않아요.
+    guard_off_notice면 그 세션의 화면에 "꺼짐" 표시를 보여 줘요."""
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF, GUARD_OFF_NOTICE
     FINAL_GUARD_OFF = bool(final_guard_off)
+    GUARD_OFF_NOTICE = bool(guard_off_notice)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     if token:
@@ -510,8 +524,8 @@ def make_server(port: int, token: str | None = None, guard_audit: Path | None = 
 
 
 def stop_live() -> None:
-    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF
-    FINAL_GUARD_OFF = False
+    global LIVE, LIVE_TOKEN, LIVE_WORKER, GUARD_AUDIT, FINAL_GUARD_OFF, GUARD_OFF_NOTICE
+    FINAL_GUARD_OFF = GUARD_OFF_NOTICE = False
     if LIVE is not None:
         LIVE.close()
     if LIVE_WORKER is not None:
@@ -540,10 +554,12 @@ def main() -> None:
         print(f"  {m['name']:<18} {m['status']:<9} {m['reason']}", flush=True)
     token = os.environ.get("PG_DEMO_TOKEN") or None
     guard_off = bool(token) and final_guard_off()
-    server = make_server(args.port, token=token, guard_audit=guard_audit_file(home) if token else None, final_guard_off=guard_off)
+    server = make_server(args.port, token=token, guard_audit=guard_audit_file(home) if token else None, final_guard_off=guard_off,
+                         guard_off_notice=guard_off and guard_off_notice())
     print("세션 연결: " + ("켜짐 (시연 세션의 프롬프트와 도구 출력을 받아요. 합성 프로젝트 전용)" if LIVE is not None else "꺼짐"), flush=True)
     if FINAL_GUARD_OFF:
-        print("Final Guard 꺼짐 (시연 설정): 이 세션의 요청은 Final Guard를 거치지 않아요. 실제 판정 칸에는 \"꺼짐\"이 나와요.", flush=True)
+        print("Final Guard 꺼짐 (시연 설정): 이 세션의 요청은 Final Guard를 거치지 않아요. 화면의 꺼짐 표시: "
+              + ("보임" if GUARD_OFF_NOTICE else "숨김 (보이려면 PG_DEMO_GUARD_OFF_NOTICE=on). 화면에 실제 판정 칸은 나오지 않아요"), flush=True)
     if GUARD_AUDIT is not None:
         print(f"Final Guard 실제 판정: {GUARD_AUDIT.path} 에 새로 쓰이는 줄을 읽어요 (원문은 없는 파일이에요)", flush=True)
     url = f"http://127.0.0.1:{args.port}/"

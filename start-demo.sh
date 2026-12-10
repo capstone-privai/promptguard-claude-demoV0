@@ -41,6 +41,9 @@ if [ -n "${PG_GITLEAKS_BIN:-}" ]; then export PG_GITLEAKS_BIN; fi
 PG_DEMO_FINAL_GUARD="${PG_DEMO_FINAL_GUARD:-off}"
 if [ "$(printf %s "$PG_DEMO_FINAL_GUARD" | tr "[:upper:]" "[:lower:]")" = "off" ]; then PG_DEMO_FINAL_GUARD=off; else PG_DEMO_FINAL_GUARD=on; fi
 export PG_DEMO_FINAL_GUARD
+# 꺼진 세션의 화면 표시(맨 위 띠와 "실제 판정: 꺼짐" 칸): 기본은 숨김이에요. 보이려면 PG_DEMO_GUARD_OFF_NOTICE=on.
+# 숨겨도 화면이 판정을 지어내지 않아요. 터미널의 "Final Guard 꺼짐" 한 줄은 늘 나와요.
+export PG_DEMO_GUARD_OFF_NOTICE="${PG_DEMO_GUARD_OFF_NOTICE:-off}"
 export PG_DEMO_PORT="${PG_DEMO_PORT:-8787}"
 # 새 창을 열 수 없는 환경이면 PG_DEMO_NO_WINDOW=1 로 서버를 이 터미널 뒤에서 띄워요(서버 출력은 버려요).
 NO_WINDOW="${PG_DEMO_NO_WINDOW:-}"
@@ -76,7 +79,7 @@ write_launch() {
   ( umask 077
     {
       echo '#!/usr/bin/env bash'
-      for name in PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE PG_DETECTOR_PLACEHOLDER_KEY_FILTER PG_GITLEAKS_BIN PG_AUDIT_PATH PG_DEMO_TOKEN PG_DEMO_FINAL_GUARD; do
+      for name in PG_DETECTOR_ENABLE PG_ML_CHECKPOINT PG_DETECTOR_CANDIDATE_POLICY PG_VERIFIER_BUNDLE PG_DETECTOR_PLACEHOLDER_KEY_FILTER PG_GITLEAKS_BIN PG_AUDIT_PATH PG_DEMO_TOKEN PG_DEMO_FINAL_GUARD PG_DEMO_GUARD_OFF_NOTICE; do
         if [ -n "${!name:-}" ]; then printf 'export %s=%q\n' "$name" "${!name}"; else printf 'unset %s\n' "$name"; fi
       done
       printf 'cd %q && exec %q src/demo-ui/server.py --port %q %s\n' "$ROOT" "$PY" "$PG_DEMO_PORT" "$SERVER_ARGS"

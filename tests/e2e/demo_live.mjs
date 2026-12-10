@@ -1,7 +1,7 @@
 // E2E for the demo's live session (src/demo-ui): `promptguard run` in sample-protected-project with the demo hooks
 // attached, the demo server beside it and a fake Anthropic API that plays the model and records what the model was
 // sent. For every event it compares the placeholders the demo screen shows with the ones the model saw.
-//   node tests/e2e/demo_live.mjs [--rules-only] [--guard-off | --guard-on] [--no-hooks] [--no-key-filter] [--save-first-request] [--via cmd|sh] [--port 8787] [--open-wait SECONDS] [--keep SECONDS]
+//   node tests/e2e/demo_live.mjs [--rules-only] [--guard-off | --guard-on] [--guard-notice] [--no-hooks] [--no-key-filter] [--save-first-request] [--via cmd|sh] [--port 8787] [--open-wait SECONDS] [--keep SECONDS]
 // --save-first-request writes the first request the model server got to the output folder (git-ignored), to count its strings.
 // --no-key-filter turns PG_DETECTOR_PLACEHOLDER_KEY_FILTER off (the start scripts turn it on), to see the session without it.
 // --guard-off runs the session with the demo's Final Guard switch off (PG_DEMO_FINAL_GUARD=off): the settings file points
@@ -38,6 +38,9 @@ const NO_HOOKS = args.includes('--no-hooks')
 // owns the demo server then (on Windows in a window of its own, which this test closes afterwards).
 const VIA = option('--via', '')
 const GUARD_OFF = VIA ? !args.includes('--guard-on') : args.includes('--guard-off')
+// --guard-notice: the screen says that the Guard is off (PG_DEMO_GUARD_OFF_NOTICE=on). Without it the screen is silent
+// about the switch and draws no verdict box; the API says "off" either way.
+const NOTICE = GUARD_OFF && args.includes('--guard-notice')
 const OUT = path.join(ROOT, '.runtime', 'e2e-demo-live', (RULES_ONLY ? 'rules-only' : 'ml-verifier') + (VIA ? `-via-${VIA}` : '') + (GUARD_OFF ? '-guard-off' : ''))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -178,7 +181,7 @@ for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_
 
 const started = Date.now()
 const demo = VIA ? null : spawn(PYTHON, [path.join(ROOT, 'src/demo-ui/server.py'), '--port', String(port), '--no-browser', ...(RULES_ONLY ? ['--rules-only'] : [])],
-  { cwd: ROOT, env: { ...base, ...detectorEnv, PG_DEMO_TOKEN: token, PG_DEMO_FINAL_GUARD: GUARD_OFF ? 'off' : 'on', PG_AUDIT_PATH: path.join(OUT, 'audit'), PYTHONIOENCODING: 'utf-8' }, stdio: 'ignore' })
+  { cwd: ROOT, env: { ...base, ...detectorEnv, PG_DEMO_TOKEN: token, PG_DEMO_FINAL_GUARD: GUARD_OFF ? 'off' : 'on', PG_DEMO_GUARD_OFF_NOTICE: NOTICE ? 'on' : 'off', PG_AUDIT_PATH: path.join(OUT, 'audit'), PYTHONIOENCODING: 'utf-8' }, stdio: 'ignore' })
 const provider = await startProvider()
 const watch = VIA ? watchScreen(demoUrl) : null
 const describe = status => `live=${status.live}, final_guard=${status.final_guard}, policy=${status.candidate_policy}, verifier=${status.verifier ? 'on' : 'off'}, modules=${status.modules.filter(m => m.status === 'active').map(m => m.name).join(',')}`
@@ -196,7 +199,7 @@ try {
   const sessionStart = Date.now()
   // Through the start script, the script itself sets the detector, the token and the hooks; this only picks the port.
   const result = await runLauncher({
-    ...base, ...KEY_FILTER, PG_DEMO_FINAL_GUARD: GUARD_OFF ? 'off' : 'on', ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1' } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
+    ...base, ...KEY_FILTER, PG_DEMO_FINAL_GUARD: GUARD_OFF ? 'off' : 'on', PG_DEMO_GUARD_OFF_NOTICE: NOTICE ? 'on' : 'off', ...(VIA ? { PG_DEMO_PORT: String(port), PG_DEMO_NO_BROWSER: '1', PG_DEMO_NO_WINDOW: '1' } : { ...detectorEnv, PG_DEMO_URL: demoUrl, PG_DEMO_TOKEN: token }),
     PG_UPSTREAM_BASE_URL: provider.url, PG_RUNTIME_DIR: path.join(OUT, 'runtime'), PG_AUDIT_PATH: path.join(OUT, 'audit'),
     PG_GUARD_PORT: String(guardPort), PG_MOD_DETECTOR_PORT: String(modPort), PG_GUARD_DETECTOR_PORT: String(guardDetectorPort),
     CLAUDE_CONFIG_DIR: path.join(OUT, 'cfg'), ANTHROPIC_API_KEY: 'sk-ant-e2e-dummy', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
@@ -245,7 +248,7 @@ try {
   }
   for (const row of rows) {
     console.log(`#${row.id} ${row.kind} ${row.title} (${row.chars} chars): ${row.seen === null ? 'NOT SENT TO THE MODEL' : row.same ? 'SAME' : 'DIFFERENT'}; scan ${row.scan_ms} ms, ready ${row.ready_ms} ms after arrival${row.remasked ? `, ${row.remasked} from the vault` : ''}${row.leaked ? `, ${row.leaked} VALUE(S) REACHED THE MODEL` : ''}${row.blocked ? ', BLOCKED for the model' : ''}${row.screen_blocked ? ', the screen says the Final Guard stops it' : ''}`)
-    console.log(`   final guard: ${GUARD_OFF ? `off; the screen says ${listed.final_guard === 'off' ? 'off' : 'NOT OFF'}` : `the screen says ${row.guard_screen || 'no request yet'}, the audit row says ${row.guard_real || 'no request'}`}; this text scanned again alone: ${row.screen_blocked ? 'block' : 'allow'}`)
+    console.log(`   final guard: ${GUARD_OFF ? `off; the server says ${listed.final_guard === 'off' ? 'off' : 'NOT OFF'}, the notice on the screen is ${listed.final_guard_notice ? 'shown' : 'hidden'}` : `the screen says ${row.guard_screen || 'no request yet'}, the audit row says ${row.guard_real || 'no request'}`}; this text scanned again alone: ${row.screen_blocked ? 'block' : 'allow'}`)
     console.log(`   screen: ${row.shown.join(' ') || '(none)'}`)
     console.log(`   model : ${row.seen === null ? '(the request with this result never reached the model)' : row.seen.join(' ') || '(none)'}`)
   }
@@ -260,7 +263,8 @@ try {
     [`the screen shows the placeholders the model saw, event by event (${reached.filter(r => r.same).length} of ${reached.length})`]: reached.length > 0 && reached.every(r => r.same),
     ...(GUARD_OFF ? {
       [`the Final Guard saw none of the session's requests (${guard.length} audit rows, ${model.calls} model calls)`]: guard.length === 0 && model.calls > 0,
-      'the screen says the Final Guard is off and shows no verdict': screenStatus.final_guard === 'off' && listed.final_guard === 'off' && listed.guard_audit === false && Object.keys(screenGuards).length === 0,
+      'the server says the Final Guard is off and gives the screen no verdict': screenStatus.final_guard === 'off' && listed.final_guard === 'off' && listed.guard_audit === false && Object.keys(screenGuards).length === 0,
+      [`the notice on the screen is ${NOTICE ? 'shown' : 'hidden'}, as asked`]: screenStatus.final_guard_notice === NOTICE && listed.final_guard_notice === NOTICE,
     } : {
       [`the screen's real Final Guard verdict equals the audit row for every event (${rows.filter(r => r.guard_screen === r.guard_real).length} of ${rows.length})`]: listed.guard_audit === true && rows.every(r => r.guard_screen === r.guard_real),
       'the screen says the Final Guard is on': screenStatus.final_guard === 'on' && listed.final_guard === 'on',

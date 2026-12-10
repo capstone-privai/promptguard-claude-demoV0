@@ -38,7 +38,7 @@
 
 세션을 띄우는 `start-demo.cmd`와 `start-demo.sh`는 `DISABLE_AUTOUPDATER=1`도 줘요. Claude Code 자동 업데이트가 고정해 둔 엔진(2.1.291)의 `claude.exe`를 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해 실행 파일이 사라진 일이 있었기 때문이에요. 이미 정해 둔 값이 있으면 그대로 둬요.
 
-시연 세션은 **Final Guard를 끄고** 띄워요. 실제 로그인 환경에서는 Mod의 훅이 닿지 않는 글(내장 도구와 커넥터의 도구 설명, API가 주는 도구 호출 ID, Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요청을 막아 세션이 끝까지 가지 못하기 때문이에요. `start-demo.cmd`와 `start-demo.sh`로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. Mod의 가리기는 그대로예요. 꺼진 세션에서는 터미널에 한 줄로 알리고, 데모 화면 맨 위에 "Final Guard 꺼짐 (시연 설정)"이 나오고, "실제 판정" 칸은 "꺼짐"으로 나와요. Final Guard를 켜고 띄우려면 `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요. 자세한 것은 `docs/DEMO_LIVE_SESSION.md`에 있어요.
+시연 세션은 **Final Guard를 끄고** 띄워요. 실제 로그인 환경에서는 Mod의 훅이 닿지 않는 글(내장 도구와 커넥터의 도구 설명, API가 주는 도구 호출 ID, Claude Code 자체의 보조 요청)에서 Final Guard가 오탐으로 요청을 막아 세션이 끝까지 가지 못하기 때문이에요. `start-demo.cmd`와 `start-demo.sh`로 띄운 세션에만 적용되고, 제품 기본값(`promptguard run`)은 그대로 켬이에요. Mod의 가리기는 그대로예요. 꺼진 세션에서는 터미널에 "Final Guard 꺼짐 (시연 설정)" 한 줄로 알려요. 데모 화면에는 기본으로 따로 표시하지 않아요: Final Guard 테두리에 데모 서버가 계산한 "이 글만 다시 검사한 결과" 칸만 나오고, "실제 판정" 칸은 나오지 않아요(통과나 차단을 지어내지 않아요). 화면에도 표시하려면 `PG_DEMO_GUARD_OFF_NOTICE=on`을 앞에 줘요. 그러면 맨 위에 "Final Guard 꺼짐 (시연 설정)" 띠가 나오고 "실제 판정" 칸이 "꺼짐"으로 나와요. Final Guard를 켜고 띄우려면 `PG_DEMO_FINAL_GUARD=on`을 앞에 줘요. 자세한 것은 `docs/DEMO_LIVE_SESSION.md`에 있어요.
 
 다른 번들을 쓰려면 같은 이름의 환경 변수로 덮어써요(`PG_ML_CHECKPOINT`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_CANDIDATE_POLICY`). Mac GPU를 쓰려면 `PG_ML_DEVICE=mps`, 느려서 시간 초과가 나면 `PG_ML_TIMEOUT_SECONDS=10`을 앞에 붙여요.
 
