@@ -36,6 +36,8 @@
 
 시작 스크립트는 `PG_DETECTOR_PLACEHOLDER_KEY_FILTER=on`도 켜요. 이미 가린 접속 주소(`user:[PASSWORD_1]@host:5440/orders`)에서 포트와 경로를 비밀번호로 다시 잡는 오탐을 거르는 옵션이에요(제품 기본값은 꺼짐. 이 옵션의 코드가 없는 브랜치에서는 아무 일도 하지 않아요).
 
+세션을 띄우는 `start-demo.cmd`와 `start-demo.sh`는 `DISABLE_AUTOUPDATER=1`도 줘요. Claude Code 자동 업데이트가 고정해 둔 엔진(2.1.291)의 `claude.exe`를 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해 실행 파일이 사라진 일이 있었기 때문이에요. 이미 정해 둔 값이 있으면 그대로 둬요.
+
 다른 번들을 쓰려면 같은 이름의 환경 변수로 덮어써요(`PG_ML_CHECKPOINT`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_CANDIDATE_POLICY`). Mac GPU를 쓰려면 `PG_ML_DEVICE=mps`, 느려서 시간 초과가 나면 `PG_ML_TIMEOUT_SECONDS=10`을 앞에 붙여요.
 
 예시 버튼 **문장 속 비밀번호**는 규칙 모듈이 못 잡고 ML만 잡는 글이에요(`KEY=값` 모양이 없고, 값이 문장이나 명령 안에 있어요). v6 구성에서는 값 세 개를 모두 ML이 찾아 가려요(둘은 강한 후보로 바로, 하나는 애매한 후보로 Verifier를 거쳐서). 규칙만 모드에서는 이 예시에서 0개가 잡히고 원문이 그대로 나가요. 그 차이를 보여 주는 예시예요. 시뮬레이션 모드에서도 아무것도 가려지지 않아요.

@@ -56,6 +56,13 @@ class Defaults(unittest.TestCase):
         # The product default stays off: the demo server alone does not turn it on.
         self.assertNotIn(OPTION, server.DEMO_DEFAULTS)
 
+    def test_the_session_scripts_turn_the_claude_code_updater_off(self):
+        # The updater renamed the pinned engine's claude.exe away and left nothing in its place (2026-12-11).
+        # Only the scripts that start Claude Code need it; a value the user already set is kept.
+        self.assertIn('if not defined DISABLE_AUTOUPDATER set "DISABLE_AUTOUPDATER=1"', read("start-demo.cmd"))
+        self.assertIn('export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"', read("start-demo.sh"))
+        self.assertIn("DISABLE_AUTOUPDATER", read("src/demo-ui/README.md"))
+
     def test_cmd_files_keep_crlf(self):
         for name in ("start-demo.cmd", "start-demo-ui.cmd"):
             data = (ROOT / name).read_bytes()

@@ -47,6 +47,9 @@ if defined MODE (
 rem 이미 가린 접속 주소(user:[PASSWORD_1]@host:5440/orders)의 포트와 경로를 다시 잡는 오탐을 걸러요. 제품 기본값은 꺼짐이고
 rem 시연에서만 켜요. 데모 서버와 세션의 탐지기 두 개가 모두 이 값을 읽어요.
 if not defined PG_DETECTOR_PLACEHOLDER_KEY_FILTER set "PG_DETECTOR_PLACEHOLDER_KEY_FILTER=on"
+rem Claude Code 자동 업데이트를 꺼요. 업데이트가 고정해 둔 엔진의 claude.exe를 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해
+rem 실행 파일이 사라진 일이 있었어요. 이미 정해 둔 값이 있으면 그대로 둬요.
+if not defined DISABLE_AUTOUPDATER set "DISABLE_AUTOUPDATER=1"
 rem gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 rem   예: set "PG_GITLEAKS_BIN=C:\tools\gitleaks\gitleaks.exe"
 if not defined PG_GITLEAKS_BIN set "PG_GITLEAKS_BIN="
