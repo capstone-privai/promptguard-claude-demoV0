@@ -55,6 +55,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .ln{width:22px;border-top:2px solid #15171A}.ln.dash{border-top:2px dashed #C7CBD1}
 .sq{width:14px;height:14px;border-radius:4px}.sq.hit{background:#FBE3D3;border:1.5px solid #C2410C}.sq.off{background:#fff;border:1.5px dashed #C7CBD1}
 .mode{display:inline-flex;align-items:center;gap:8px;font-size:12px;padding:6px 12px;border-radius:999px;background:#EEF0F3;color:#3F4652}
+.examples-only{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:#FEF3C7;border:1.5px solid #D97706;color:#7C2D12;font-weight:700;font-size:14px;text-align:center}
 .mode::before{content:"";width:8px;height:8px;border-radius:50%;background:#9CA3AF}
 .mode.live{background:#DCF3E3;color:#14532D}.mode.live::before{background:#16A34A}
 .mode.sim{background:#FEF3C7;color:#78350F}.mode.sim::before{background:#D97706}
@@ -94,6 +95,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 <marker id="pgArrDrop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#B91C1C"/></marker>
 </defs></svg>
 <div class="wrap">
+<div id="examplesOnly" class="examples-only" role="status" hidden>예시 전용 · 세션과 연결 안 됨</div>
 <header>
   <div class="brand">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#15171A" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg>

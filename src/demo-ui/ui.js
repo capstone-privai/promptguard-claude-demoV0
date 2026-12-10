@@ -563,5 +563,11 @@ document.addEventListener('DOMContentLoaded', function () {
     el.addEventListener('input', function () { state[p[0]] = +el.value; $(p[1]).textContent = (+el.value).toFixed(2); schedule(); });
   });
   var probe = location.protocol.indexOf('http') === 0 ? fetch('/api/status').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null);
-  probe.then(function (st) { state.live = st && st.ok ? st : null; recompute(); if (st && st.ok && st.live) startLive(); });
+  probe.then(function (st) {
+    state.live = st && st.ok ? st : null;
+    // --examples-only로 띄운 서버: 세션과 연결되지 않는 화면이라는 것을 맨 위에 적어요.
+    $('examplesOnly').hidden = !(st && st.ok && st.examples_only);
+    recompute();
+    if (st && st.ok && st.live) startLive();
+  });
 });
