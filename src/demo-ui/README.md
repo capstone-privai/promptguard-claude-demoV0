@@ -38,6 +38,8 @@
 
 세션을 띄우는 `start-demo.cmd`와 `start-demo.sh`는 `DISABLE_AUTOUPDATER=1`도 줘요. Claude Code 자동 업데이트가 고정해 둔 엔진(2.1.291)의 `claude.exe`를 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해 실행 파일이 사라진 일이 있었기 때문이에요. 이미 정해 둔 값이 있으면 그대로 둬요.
 
+시연 세션은 도구 목록을 고정해 띄워요: `--strict-mcp-config --tools "Read,Bash,Grep,Glob,Edit,Write"`. 실제 로그인 환경에서는 Claude Code가 요청에 싣는 내장 도구 설명(`PowerShell`, `Artifact`)과 계정에 연결된 커넥터의 도구 설명에서 Final Guard가 오탐을 내 첫 요청부터 막기 때문이에요. 도구 설명은 Mod 훅이 닿지 않는 자리라 Mod가 가릴 수도 없어요. Final Guard는 그대로 모든 글을 검사하고, 시연에 쓰지 않는 도구 정의를 요청에 싣지 않을 뿐이에요. 목록은 `PG_DEMO_TOOLS`로 바꿀 수 있어요.
+
 다른 번들을 쓰려면 같은 이름의 환경 변수로 덮어써요(`PG_ML_CHECKPOINT`, `PG_VERIFIER_BUNDLE`, `PG_DETECTOR_CANDIDATE_POLICY`). Mac GPU를 쓰려면 `PG_ML_DEVICE=mps`, 느려서 시간 초과가 나면 `PG_ML_TIMEOUT_SECONDS=10`을 앞에 붙여요.
 
 예시 버튼 **문장 속 비밀번호**는 규칙 모듈이 못 잡고 ML만 잡는 글이에요(`KEY=값` 모양이 없고, 값이 문장이나 명령 안에 있어요). v6 구성에서는 값 세 개를 모두 ML이 찾아 가려요(둘은 강한 후보로 바로, 하나는 애매한 후보로 Verifier를 거쳐서). 규칙만 모드에서는 이 예시에서 0개가 잡히고 원문이 그대로 나가요. 그 차이를 보여 주는 예시예요. 시뮬레이션 모드에서도 아무것도 가려지지 않아요.
