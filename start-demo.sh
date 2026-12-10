@@ -35,6 +35,10 @@ export PG_DETECTOR_PLACEHOLDER_KEY_FILTER="${PG_DETECTOR_PLACEHOLDER_KEY_FILTER:
 # Claude Code 자동 업데이트를 꺼요. 업데이트가 고정해 둔 엔진의 실행 파일을 다른 이름으로 바꿔 놓고 새 파일을 채우지 못해
 # 실행 파일이 사라진 일이 있었어요. 이미 정해 둔 값이 있으면 그대로 둬요.
 export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"
+# 시연 세션이 쓰는 도구 목록. 실제 로그인 환경에서는 Claude Code의 내장 도구 설명(PowerShell, Artifact)과 커넥터 도구
+# 설명에서 Final Guard가 오탐을 내 첫 요청부터 막아요. 그래서 시연에 쓰는 도구만 싣고(--tools), MCP 서버도 런처가 주는
+# 것만 써요(--strict-mcp-config). Final Guard는 그대로 모든 글을 검사해요.
+export PG_DEMO_TOOLS="${PG_DEMO_TOOLS:-Read,Bash,Grep,Glob,Edit,Write}"
 # gitleaks 실행 파일 경로. 비워 두면 PATH의 gitleaks를 쓰고, 없으면 그 모듈만 건너뛰어요.
 #   예: PG_GITLEAKS_BIN=/usr/local/bin/gitleaks ./start-demo.sh
 if [ -n "${PG_GITLEAKS_BIN:-}" ]; then export PG_GITLEAKS_BIN; fi
@@ -113,4 +117,4 @@ fi
 
 echo "[3/3] 합성 프로젝트에서 PromptGuard 세션을 시작해요: sample-protected-project"
 cd "$ROOT/sample-protected-project"
-node "$ROOT/src/launcher/cli.cjs" run -- --settings "$HOOKS" "$@"
+node "$ROOT/src/launcher/cli.cjs" run -- --strict-mcp-config --tools "$PG_DEMO_TOOLS" --settings "$HOOKS" "$@"

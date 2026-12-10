@@ -18,9 +18,25 @@ start-demo.cmd                  # Windows
 2. 이번 실행에만 쓰는 임의 토큰(`PG_DEMO_TOKEN`, 16진수 48자)을 만들고, 훅을 붙이는 설정 파일(`.runtime/demo-live/settings.json`)을 만들어요. 이 파일에는 토큰이 들어가지 않아요(`$PG_DEMO_TOKEN`이라는 이름만 들어가요).
 3. 새 창에서 데모 서버를 띄우고 준비될 때까지 기다려요(최대 240초. 모델을 불러오는 데 시간이 걸려요).
 4. 모델을 쓸 때만(`--rules-only`가 아닐 때): Final Guard가 탐지기를 기다리는 시간을 60초로 늘리고(`PG_DETECTOR_TIMEOUT_MS=60000`. 제품 기본값 5초는 그대로예요), 세션의 탐지기 두 개(Mod용, Final Guard용)가 준비되는 대로 합성 글로 검사를 한 번씩 보내 모델을 미리 올려 둬요(`live-hook/warmup.cjs`, 뒤에서 조용히 돌아요). 런처가 탐지기와 Claude Code를 한 번에 띄우기 때문에 런처를 고치지 않고 옆에서 기다렸다가 보내요.
-5. `sample-protected-project`에서 `promptguard run -- --settings <설정 파일>`을 실행해요. 서버와 세션이 같은 탐지기 설정을 써요.
+5. `sample-protected-project`에서 `promptguard run -- --strict-mcp-config --tools "Read,Bash,Grep,Glob,Edit,Write" --settings <설정 파일>`을 실행해요(도구 목록을 고정하는 이유는 아래에 있어요). 서버와 세션이 같은 탐지기 설정을 써요.
 
 `--rules-only` 뒤에 적은 인자는 Claude Code로 그대로 넘어가요(예: `--model sonnet`). 런처가 검증한 Claude Code 버전(2.1.291)이 PATH에 없으면 `PG_CLAUDE_BINARY`로 알려 주세요. `PG_DEMO_NO_BROWSER=1`이면 화면을 자동으로 열지 않아요. macOS와 Linux에서 새 창을 열 수 없으면 서버를 같은 터미널 뒤에서 띄워요(`PG_DEMO_NO_WINDOW=1`로 고를 수도 있어요).
+
+### 도구 목록을 고정해 띄우는 이유
+
+시연 세션은 도구 목록을 고정해 띄워요: `--strict-mcp-config --tools "Read,Bash,Grep,Glob,Edit,Write"`. 실제 로그인 환경에서는 Claude Code가 요청에 싣는 내장 도구 설명(`PowerShell`, `Artifact`)과 계정에 연결된 커넥터의 도구 설명에서 Final Guard가 오탐을 내 첫 요청부터 막기 때문이에요. 도구 설명은 Mod 훅이 닿지 않는 자리라 Mod가 가릴 수도 없어요. Final Guard는 그대로 모든 글을 검사하고, 시연에 쓰지 않는 도구 정의를 요청에 싣지 않을 뿐이에요. 목록은 `PG_DEMO_TOOLS`로 바꿀 수 있어요.
+
+2026-12-11에 실제 로그인 환경(Windows, Claude Code 2.1.291, 대화형)의 첫 요청을 잡아 확인한 것이에요. 잡힌 것은 모두 `tools[].description` 안의 일반 글이었고 비밀 값이 아니었어요.
+
+| 모드 | 어디서 | 탐지기 · 규칙 |
+| --- | --- | --- |
+| 규칙만 | 내장 도구 `PowerShell`의 설명(명령 예시) | credsweeper `Token`, 강한 후보 |
+| 규칙만 | 내장 도구 `Artifact`의 설명(CSS 선택자 이름) | credsweeper `Token`, 강한 후보 |
+| ML+Verifier | Figma 커넥터 도구 하나의 설명(매개변수 이름 일부) | ml-span → 애매한 후보 → Verifier 0.9999 |
+
+- 두 내장 도구의 문장은 `claude.exe` 안에 들어 있는 글이에요. 격리된 설정 폴더로 돌리는 테스트에는 이 도구들이 없어서 드러나지 않았어요.
+- 첫 요청 크기는 그대로 띄우면 331.8KB(도구 99개), `--strict-mcp-config`만 주면 191.5KB(도구 34개), 도구 목록까지 고정하면 36KB(도구 8개: 여섯 개와 Claude Code가 늘 싣는 `EndConversation`, Mod의 검사 도구)예요. 도구를 고정한 요청에서는 두 모드 모두 0개가 잡혔어요.
+- 탐지기 쪽 `Token` 오탐 수정은 이 브랜치에서 하지 않아요.
 
 ## 동작 방식
 
